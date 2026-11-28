@@ -4,8 +4,8 @@ spec:
   # Lighthouse matches short refs. The trusted trigger must restrict the
   # publisher to the full refs/heads path and require a protected branch.
   postsubmits:
-    - name: staging-container
-      context: staging-container
+    - name: release
+      context: release
       source: release.yaml
       branches:
         - '^release/staging-container$'
