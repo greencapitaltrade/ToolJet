@@ -1,7 +1,8 @@
 apiVersion: config.lighthouse.jenkins-x.io/v1alpha1
 kind: TriggerConfig
 spec:
-  # Register this postsubmit only after the release branch has required reviews.
+  # Lighthouse matches short refs. The trusted trigger must restrict the
+  # publisher to the full refs/heads path and require a protected branch.
   postsubmits:
     - name: staging-container
       context: staging-container
