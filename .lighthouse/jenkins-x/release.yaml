@@ -104,9 +104,9 @@ spec:
               computeResources:
                 requests:
                   cpu: 200m
-                  memory: 1Gi
+                  memory: 4Gi
                 limits:
-                  memory: 3Gi
+                  memory: 8Gi
       - name: build
         runAfter:
           - verify
