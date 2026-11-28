@@ -1,0 +1,10 @@
+apiVersion: config.lighthouse.jenkins-x.io/v1alpha1
+kind: TriggerConfig
+spec:
+  # Register this postsubmit only after the release branch has required reviews.
+  postsubmits:
+    - name: staging-container
+      context: staging-container
+      source: release.yaml
+      branches:
+        - '^release/staging-container$'
