@@ -1,4 +1,4 @@
-import { getDBConnection } from '@helpers/database.helper';
+import * as database from '@helpers/database.helper';
 import {
   describeWorkspaceOidc,
   resolveWorkspaceOidc,
@@ -6,8 +6,6 @@ import {
   WorkspaceOidcMode,
   workspaceOidcReturnPath,
 } from '@modules/auth/oauth/configured-oidc.workspace-settings';
-
-jest.mock('@helpers/database.helper', () => ({ getDBConnection: jest.fn() }));
 
 /** @group platform */
 describe('Workspace Login managed OIDC settings', () => {
@@ -36,7 +34,7 @@ describe('Workspace Login managed OIDC settings', () => {
       }),
     });
     connection.query.mockReset();
-    jest.mocked(getDBConnection).mockReturnValue(connection as never);
+    jest.spyOn(database, 'getDBConnection').mockReturnValue(connection as never);
   });
   afterEach(() => jest.restoreAllMocks());
 

@@ -1,0 +1,99 @@
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  name: pullrequest
+spec:
+  timeouts:
+    pipeline: 1h30m0s
+  taskRunTemplate:
+    # Enable only with a trusted policy that confines public PR jobs to this
+    # isolated identity and denies access to credentials and private services.
+    serviceAccountName: public-pr-builder
+    podTemplate:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/arch: amd64
+  workspaces:
+    - name: test-source
+      emptyDir: {}
+    - name: build-source
+      emptyDir: {}
+  pipelineSpec:
+    workspaces:
+      - name: test-source
+      - name: build-source
+    tasks:
+      - name: test
+        workspaces:
+          - name: output
+            workspace: test-source
+        taskSpec:
+          workspaces:
+            - name: output
+              mountPath: /workspace
+          steps:
+            - &git-clone
+              name: git-clone
+              image: ghcr.io/tektoncd/github.com/tektoncd/pipeline/cmd/git-init:v0.27.0@sha256:8bfb6edbd8ce4608af957a3a38444512c14713bc9fc0d60308f228c61be4c83f
+              workingDir: /workspace
+              script: |
+                #!/bin/sh
+                set -eu
+                case "$REPO_URL" in
+                  https://github.com/greencapitaltrade/ToolJet|https://github.com/greencapitaltrade/ToolJet.git) ;;
+                  *) echo 'Unexpected checkout repository' >&2; exit 1 ;;
+                esac
+                printf '%s\n' "$PULL_NUMBER" | grep -Eq '^[1-9][0-9]*$'
+                git init -q source
+                cd source
+                git fetch --no-tags --depth=2 "$REPO_URL" "refs/pull/$PULL_NUMBER/merge"
+                if [ "$(git show -s --format=%P FETCH_HEAD)" != "$PULL_BASE_SHA $PULL_PULL_SHA" ]; then
+                  echo 'PR merge ref no longer matches the event base and head' >&2
+                  exit 1
+                fi
+                git checkout --detach FETCH_HEAD
+              computeResources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+            - name: test-container-source
+              image: node:22.23.4@sha256:7702d8aa4d5910871692af4480eb3ba86f23047a6417a44d857d06c95d060d3f
+              workingDir: /workspace/source
+              script: |
+                #!/bin/sh
+                set -eu
+                sh .lighthouse/jenkins-x/test-container-source.sh
+              computeResources:
+                requests:
+                  cpu: 200m
+                  memory: 4Gi
+                limits:
+                  memory: 8Gi
+      - name: build
+        runAfter:
+          - test
+        workspaces:
+          - name: output
+            workspace: build-source
+        taskSpec:
+          workspaces:
+            - name: output
+              mountPath: /workspace
+          steps:
+            - *git-clone
+            - name: build-container-build
+              image: gcr.io/kaniko-project/executor:v1.9.1-debug@sha256:ac169723b2076f9d5804f4bc05c98397e286da6fdcdd5a09fdc179f06ccb3be1
+              workingDir: /workspace/source
+              command:
+                - /kaniko/executor
+              args:
+                - --context=/workspace/source
+                - --dockerfile=docker/ce-production.Dockerfile
+                - --no-push
+                - --cache=false
+              computeResources:
+                requests:
+                  cpu: 600m
+                  memory: 8Gi
+                limits:
+                  memory: 10Gi

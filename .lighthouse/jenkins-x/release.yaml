@@ -1,0 +1,174 @@
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  name: release
+spec:
+  timeouts:
+    pipeline: 1h30m0s
+  taskRunTemplate:
+    serviceAccountName: staging-container-verifier
+    podTemplate:
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      tolerations:
+        - key: pool
+          operator: Equal
+          value: spot
+          effect: NoSchedule
+        - key: workload
+          operator: Equal
+          value: stateful
+          effect: NoSchedule
+  taskRunSpecs:
+    - pipelineTaskName: build
+      serviceAccountName: staging-container-publisher
+  workspaces:
+    - name: verify-source
+      emptyDir: {}
+    - name: build-source
+      emptyDir: {}
+  pipelineSpec:
+    workspaces:
+      - name: verify-source
+      - name: build-source
+    results:
+      - name: source-sha
+        value: $(tasks.build.results.source-sha)
+      - name: image
+        value: $(tasks.build.results.image)
+    tasks:
+      - name: verify
+        workspaces:
+          - name: output
+            workspace: verify-source
+        taskSpec:
+          workspaces:
+            - name: output
+              mountPath: /workspace
+          results:
+            - name: source-sha
+          steps:
+            - &git-clone
+              name: git-clone
+              image: ghcr.io/tektoncd/github.com/tektoncd/pipeline/cmd/git-init:v0.27.0@sha256:8bfb6edbd8ce4608af957a3a38444512c14713bc9fc0d60308f228c61be4c83f
+              workingDir: /workspace
+              env:
+                - name: SOURCE_SHA_RESULT
+                  value: $(results.source-sha.path)
+              script: |
+                #!/bin/sh
+                set -eu
+                test "$PULL_BASE_REF" = release/staging-container
+                case "$REPO_URL" in
+                  https://github.com/greencapitaltrade/ToolJet|https://github.com/greencapitaltrade/ToolJet.git) ;;
+                  *) echo 'Unexpected checkout repository' >&2; exit 1 ;;
+                esac
+                printf '%s\n' "$PULL_BASE_SHA" | grep -Eq '^[a-f0-9]{40}$'
+                # The trusted trigger must distinguish full branch and tag refs.
+                tag_refs=$(git ls-remote --refs --tags "$REPO_URL" "refs/tags/$PULL_BASE_REF")
+                test -z "$tag_refs"
+                git init -q source
+                cd source
+                git remote add origin "$REPO_URL"
+                git fetch --no-tags origin "refs/heads/$PULL_BASE_REF:refs/remotes/origin/staging-source"
+                git merge-base --is-ancestor "$PULL_BASE_SHA" refs/remotes/origin/staging-source
+                git checkout --detach "$PULL_BASE_SHA"
+                actual=$(git rev-parse HEAD)
+                test "$actual" = "$PULL_BASE_SHA"
+                printf '%s' "$actual" > "$SOURCE_SHA_RESULT"
+              computeResources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+            - name: test-container-source
+              image: node:22.23.4@sha256:7702d8aa4d5910871692af4480eb3ba86f23047a6417a44d857d06c95d060d3f
+              workingDir: /workspace/source
+              env:
+                - &npm-registry
+                  name: NPM_CONFIG_REGISTRY
+                  valueFrom:
+                    configMapKeyRef:
+                      name: staging-container-publish
+                      key: npm-registry
+              script: |
+                #!/bin/sh
+                set -eu
+                case "$NPM_CONFIG_REGISTRY" in
+                  *[!a-z0-9.:/-]*) exit 1 ;;
+                esac
+                if ! printf '%s\n' "$NPM_CONFIG_REGISTRY" | grep -Eq '^https?://[a-z0-9.-]+(:[0-9]+)?/repository/npm-group/$'; then
+                  echo 'Expected an anonymous Nexus npm-group URL' >&2
+                  exit 1
+                fi
+                sh .lighthouse/jenkins-x/test-container-source.sh
+              computeResources:
+                requests:
+                  cpu: 200m
+                  memory: 4Gi
+                limits:
+                  memory: 8Gi
+      - name: build
+        runAfter:
+          - verify
+        workspaces:
+          - name: output
+            workspace: build-source
+        taskSpec:
+          workspaces:
+            - name: output
+              mountPath: /workspace
+          results:
+            - name: source-sha
+            - name: image
+          steps:
+            - *git-clone
+            - name: build-container-build
+              image: gcr.io/kaniko-project/executor:v1.9.1-debug@sha256:ac169723b2076f9d5804f4bc05c98397e286da6fdcdd5a09fdc179f06ccb3be1
+              workingDir: /workspace/source
+              env:
+                - *npm-registry
+                - name: SOURCE_SHA_RESULT
+                  value: $(results.source-sha.path)
+                - name: IMAGE_RESULT
+                  value: $(results.image.path)
+                - name: STAGING_IMAGE_REPOSITORY
+                  valueFrom:
+                    configMapKeyRef:
+                      name: staging-container-publish
+                      key: repository
+                - name: BUILD_POD_UID
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.uid
+              script: |
+                #!/busybox/sh
+                set -eu
+                source_sha=$(cat "$SOURCE_SHA_RESULT")
+                printf '%s\n' "$source_sha" | grep -Eq '^[a-f0-9]{40}$'
+                printf '%s\n' "$BUILD_POD_UID" | grep -Eq '^[a-f0-9-]{36}$'
+                printf '%s\n' "$STAGING_IMAGE_REPOSITORY" | grep -Eq '^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9]+([._/-][a-z0-9]+)*$'
+                case "$NPM_CONFIG_REGISTRY" in
+                  *[!a-z0-9.:/-]*) exit 1 ;;
+                esac
+                if ! printf '%s\n' "$NPM_CONFIG_REGISTRY" | grep -Eq '^https?://[a-z0-9.-]+(:[0-9]+)?/repository/npm-group/$'; then
+                  echo 'Expected an anonymous Nexus npm-group URL' >&2
+                  exit 1
+                fi
+                cp /tekton/creds/.docker/config.json /kaniko/.docker/config.json
+                image_tag="staging-${source_sha}-${BUILD_POD_UID}"
+                /kaniko/executor \
+                  --context=/workspace/source \
+                  --dockerfile=docker/ce-production.Dockerfile \
+                  --build-arg="NPM_CONFIG_REGISTRY=$NPM_CONFIG_REGISTRY" \
+                  --destination="$STAGING_IMAGE_REPOSITORY:$image_tag" \
+                  --label="org.opencontainers.image.revision=$source_sha" \
+                  --digest-file=/workspace/image-digest
+                image_digest=$(cat /workspace/image-digest)
+                printf '%s\n' "$image_digest" | grep -Eq '^sha256:[a-f0-9]{64}$'
+                printf '%s@%s' "$STAGING_IMAGE_REPOSITORY" "$image_digest" > "$IMAGE_RESULT"
+              computeResources:
+                requests:
+                  cpu: 600m
+                  memory: 8Gi
+                limits:
+                  memory: 10Gi
