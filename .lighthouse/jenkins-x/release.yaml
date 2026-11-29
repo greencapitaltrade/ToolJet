@@ -22,20 +22,36 @@ spec:
   taskRunSpecs:
     - pipelineTaskName: build
       serviceAccountName: staging-container-publisher
+    - pipelineTaskName: package-candidate
+      serviceAccountName: staging-container-publisher
+    - pipelineTaskName: build-rollout-bridge
+      serviceAccountName: staging-container-publisher
   workspaces:
     - name: verify-source
       emptyDir: {}
     - name: build-source
       emptyDir: {}
+    - name: candidate-source
+      emptyDir: {}
+    - name: bridge-source
+      emptyDir: {}
   pipelineSpec:
     workspaces:
       - name: verify-source
       - name: build-source
+      - name: candidate-source
+      - name: bridge-source
     results:
       - name: source-sha
         value: $(tasks.build.results.source-sha)
       - name: image
+        value: $(tasks.package-candidate.results.image)
+      - name: raw-image
         value: $(tasks.build.results.image)
+      - name: bridge-image
+        value: $(tasks.build-rollout-bridge.results.image)
+      - name: recovery-image
+        value: $(tasks.build-rollout-bridge.results.image)
     tasks:
       - name: verify
         workspaces:
@@ -47,6 +63,7 @@ spec:
               mountPath: /workspace
           results:
             - name: source-sha
+            - name: baseline-runtime
           steps:
             - &git-clone
               name: git-clone
@@ -90,6 +107,14 @@ spec:
                     configMapKeyRef:
                       name: staging-container-publish
                       key: npm-registry
+                - name: STAGING_BASELINE_RUNTIME
+                  valueFrom:
+                    configMapKeyRef:
+                      name: staging-container-publish
+                      key: baseline-runtime
+                      optional: true
+                - name: BASELINE_RUNTIME_RESULT
+                  value: $(results.baseline-runtime.path)
               script: |
                 #!/bin/sh
                 set -eu
@@ -101,6 +126,7 @@ spec:
                   exit 1
                 fi
                 sh .lighthouse/jenkins-x/test-container-source.sh
+                printf '%s' "${STAGING_BASELINE_RUNTIME:-}" > "$BASELINE_RUNTIME_RESULT"
               computeResources:
                 requests:
                   cpu: 200m
@@ -110,10 +136,24 @@ spec:
       - name: build
         runAfter:
           - verify
+        params:
+          - name: image-role
+            value: raw
+          - name: baseline-runtime
+            value: ""
+          - name: candidate-runtime
+            value: ""
         workspaces:
           - name: output
             workspace: build-source
-        taskSpec:
+        taskSpec: &publish-image
+          params:
+            - name: image-role
+              type: string
+            - name: baseline-runtime
+              type: string
+            - name: candidate-runtime
+              type: string
           workspaces:
             - name: output
               mountPath: /workspace
@@ -140,35 +180,46 @@ spec:
                   valueFrom:
                     fieldRef:
                       fieldPath: metadata.uid
+                - name: STAGING_BASELINE_RUNTIME
+                  value: $(params.baseline-runtime)
+                - name: STAGING_CANDIDATE_RUNTIME
+                  value: $(params.candidate-runtime)
+                - name: STAGING_IMAGE_ROLE
+                  value: $(params.image-role)
               script: |
                 #!/busybox/sh
-                set -eu
-                source_sha=$(cat "$SOURCE_SHA_RESULT")
-                printf '%s\n' "$source_sha" | grep -Eq '^[a-f0-9]{40}$'
-                printf '%s\n' "$BUILD_POD_UID" | grep -Eq '^[a-f0-9-]{36}$'
-                printf '%s\n' "$STAGING_IMAGE_REPOSITORY" | grep -Eq '^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9]+([._/-][a-z0-9]+)*$'
-                case "$NPM_CONFIG_REGISTRY" in
-                  *[!a-z0-9.:/-]*) exit 1 ;;
-                esac
-                if ! printf '%s\n' "$NPM_CONFIG_REGISTRY" | grep -Eq '^https?://[a-z0-9.-]+(:[0-9]+)?/repository/npm-group/$'; then
-                  echo 'Expected an anonymous Nexus npm-group URL' >&2
-                  exit 1
-                fi
-                cp /tekton/creds/.docker/config.json /kaniko/.docker/config.json
-                image_tag="staging-${source_sha}-${BUILD_POD_UID}"
-                /kaniko/executor \
-                  --context=/workspace/source \
-                  --dockerfile=docker/ce-production.Dockerfile \
-                  --build-arg="NPM_CONFIG_REGISTRY=$NPM_CONFIG_REGISTRY" \
-                  --destination="$STAGING_IMAGE_REPOSITORY:$image_tag" \
-                  --label="org.opencontainers.image.revision=$source_sha" \
-                  --digest-file=/workspace/image-digest
-                image_digest=$(cat /workspace/image-digest)
-                printf '%s\n' "$image_digest" | grep -Eq '^sha256:[a-f0-9]{64}$'
-                printf '%s@%s' "$STAGING_IMAGE_REPOSITORY" "$image_digest" > "$IMAGE_RESULT"
+                exec /busybox/sh .lighthouse/jenkins-x/publish-staging-container.sh "$STAGING_IMAGE_ROLE"
               computeResources:
                 requests:
                   cpu: 600m
                   memory: 8Gi
                 limits:
                   memory: 10Gi
+      - name: package-candidate
+        runAfter:
+          - build
+        params:
+          - name: image-role
+            value: candidate
+          - name: baseline-runtime
+            value: $(tasks.verify.results.baseline-runtime)
+          - name: candidate-runtime
+            value: $(tasks.build.results.image)
+        workspaces:
+          - name: output
+            workspace: candidate-source
+        taskSpec: *publish-image
+      - name: build-rollout-bridge
+        runAfter:
+          - package-candidate
+        params:
+          - name: image-role
+            value: bridge
+          - name: baseline-runtime
+            value: $(tasks.verify.results.baseline-runtime)
+          - name: candidate-runtime
+            value: $(tasks.build.results.image)
+        workspaces:
+          - name: output
+            workspace: bridge-source
+        taskSpec: *publish-image
