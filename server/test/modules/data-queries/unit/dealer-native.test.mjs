@@ -4,6 +4,9 @@ import { createRequire } from 'node:module';
 import { dealerViewerActor, dealerViewerConfig, bindDealerReferral, dealerViewerHeaders, runDealerSavedStep, withoutContentType } from '../../../../src/modules/data-queries/dealer-viewer.ts';
 
 const referral = `${'a'.repeat(50)}`;
+const formHeaders = [['Content-Type', 'application/x-www-form-urlencoded'], ['X-GCT-Org-Id', '18']];
+const effectiveHeaders = (options, useQueryContentType) =>
+  Object.fromEntries([...(options.headers ?? []), ...(useQueryContentType ? withoutContentType(formHeaders) : formHeaders)]);
 const actor = { userId: '42', organizationId: '18', referral, email: 'owner@example.com' };
 const base = { method: 'post', url: '/v1/channel-partners/intakes/lookup', body_toggle: true, body: [], raw_body: JSON.stringify({ input: { pan: 'ABCDE1234F' } }) };
 const draftId = '10000000-0000-4000-8000-000000000001';
@@ -362,10 +365,12 @@ test('routes the saved bank and GST requests through the pinned documents step',
     plans.push([saved, { ...saved, url: financialPath + '/' + requestId + suffix, url_params: [['draft_id', draftId]] }, operation, { version: 3, request_id: requestId }]);
   }
   for (const [saved, parsed, operation, input] of plans) {
-    const query = bindDealerReferral(saved, parsed, actor);
+    const query = bindDealerReferral(saved, { ...parsed, headers: [['content-type', 'text/plain']] }, actor);
     const calls = [];
-    const run = async (options) => {
+    const headers = [];
+    const run = async (options, _omitSourceBody, useQueryContentType) => {
       calls.push(options);
+      headers.push(effectiveHeaders(options, useQueryContentType));
       if (options.url === draftPath) return { status: 'ok', data: { ...pinned, version: 3, financial_aa_step: true } };
       return { status: 'ok', data: { operation } };
     };
@@ -376,6 +381,7 @@ test('routes the saved bank and GST requests through the pinned documents step',
     assert.equal(calls[1].method, 'post');
     assert.deepEqual(calls[1].url_params, []);
     assert.equal(calls[1].url, draftPath + '/steps/execute');
+    assert.deepEqual(headers[1], { 'Content-Type': 'application/json', 'X-GCT-Org-Id': '18' });
     assert.deepEqual(JSON.parse(calls[1].raw_body), { type: 'DOCUMENTS', kind: 'AA', data: { ...input, referral_token: referral, nodeId: 'dealer_evidence', operation } });
 
     calls.length = 0;
@@ -436,8 +442,10 @@ test('binds protected multipart capture and fee requests to the pinned documents
   ]) {
     const legacy = bindDealerReferral(saved, parsed, actor);
     const calls = [];
-    const run = async (options) => {
+    const headers = [];
+    const run = async (options, _omitSourceBody, useQueryContentType) => {
       calls.push(options);
+      headers.push(effectiveHeaders(options, useQueryContentType));
       if (options.url === draftPath) return { status: 'ok', data: { ...pinned, version: 3, capture_fee_step: true } };
       return { status: 'ok', data: { operation } };
     };
@@ -449,6 +457,7 @@ test('binds protected multipart capture and fee requests to the pinned documents
       assert.deepEqual(JSON.parse(body.data), { ...captureInput, nodeId: 'dealer_evidence', referral_token: referral });
       assert.equal(calls[1].body_toggle, false);
     } else {
+      assert.deepEqual(headers[1], { 'Content-Type': 'application/json', 'X-GCT-Org-Id': '18' });
       assert.deepEqual(JSON.parse(calls[1].raw_body), { type: 'DOCUMENTS', kind: 'FEE', data: { nodeId: 'dealer_evidence', version: 3, operation, referral_token: referral } });
     }
     calls.length = 0;
