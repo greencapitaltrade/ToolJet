@@ -497,6 +497,7 @@ test('binds protected multipart capture and fee requests to the pinned documents
     await runDealerSavedStep(saved, query, run, undefined, { evidenceReferral: referral });
     assert.deepEqual(calls.map(({ method, url }) => [method, url]), [['get', draftPath], ['post', draftPath + '/steps/execute']]);
     if (operation === 'upload') {
+      assert.deepEqual(headers[1], { 'content-type': 'multipart/form-data', 'X-GCT-Org-Id': '18' });
       const body = Object.fromEntries(calls[1].body);
       assert.equal(body.file, file);
       assert.deepEqual(JSON.parse(body.data), { ...captureInput, nodeId: 'dealer_evidence', referral_token: referral });

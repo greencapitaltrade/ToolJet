@@ -502,9 +502,18 @@ async function runDealerEvidenceStep<T extends NativeOptions, R extends DealerQu
   if (!nodeId || !Number.isSafeInteger(draft.version) || (draft.version as number) < 1) throw unavailable();
   const destination = { ...query, method: 'post', url: draftPath + '/steps/execute', url_params: [], url_parameters: [], json_body: undefined };
   const proof = { nodeId, operation: 'upload', referral_token: referral };
-  return run({ ...destination, body_toggle: false, raw_body: undefined, body: [
-    ['type', 'DOCUMENTS'], ['kind', 'FILE'], ['data', JSON.stringify({ ...plan.input, ...proof })], ['file', plan.file],
-  ] }, true);
+  return run({
+    ...destination,
+    headers: [...withoutContentType(query.headers), ['content-type', 'multipart/form-data']],
+    body_toggle: false,
+    raw_body: undefined,
+    body: [
+      ['type', 'DOCUMENTS'],
+      ['kind', 'FILE'],
+      ['data', JSON.stringify({ ...plan.input, ...proof })],
+      ['file', plan.file],
+    ],
+  }, true, true);
 }
 
 /** Called after validating the saved query path and binding the authenticated actor. */
