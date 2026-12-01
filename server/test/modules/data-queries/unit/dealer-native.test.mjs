@@ -517,3 +517,23 @@ test('nominee issuance uses the held owner referral and the pinned documents ste
   const browser = { ...saved, url: draftPath + '/steps/execute', raw_body: '{"type":"DOCUMENTS","kind":"CONSENT","data":{}}' };
   assert.throws(() => bindDealerReferral(browser, browser, actor));
 });
+
+test('nominee receipt reads use only protected invitation and referral proof', async () => {
+  const saved = { ...base, method: 'get', url: '/v1/channel-partners/person-consents/{{parameters.consentId}}' };
+  const receipt_id = '12345678-1234-4234-8234-123456789abc';
+  const personToken = 'n'.repeat(50);
+  const parsed = { ...saved, url: '/v1/channel-partners/person-consents/' + receipt_id };
+  const query = bindDealerReferral(saved, parsed, { ...actor, personToken });
+  const calls = [];
+  const run = async options => { calls.push(options); return { status: 'ok' }; };
+  await runDealerSavedStep(saved, query, run);
+  assert.deepEqual(calls, [query]);
+  calls.length = 0;
+  await runDealerSavedStep(saved, query, run, undefined, { nomineeSession: { token: personToken, referral } });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, 'post');
+  assert.equal(calls[0].url, '/v1/channel-partners/named-person-consent-handoffs/claim');
+  assert.deepEqual(calls[0].headers, [['Content-Type', 'application/json']]);
+  assert.deepEqual(JSON.parse(calls[0].raw_body), { input: { receipt_id, token: personToken, referral_token: referral } });
+  await assert.rejects(runDealerSavedStep(saved, { ...query, url: parsed.url + '/unexpected' }, run, undefined, { nomineeSession: { token: personToken, referral } }));
+});

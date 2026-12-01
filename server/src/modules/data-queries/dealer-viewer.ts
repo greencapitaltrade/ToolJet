@@ -54,7 +54,7 @@ export async function dealerViewerActor(raw: string, secret: string, binding: Bi
 }
 
 
-type NativeOptions = { method?: string; url?: string; body_toggle?: unknown; body?: unknown; raw_body?: unknown; json_body?: unknown; url_params?: unknown; url_parameters?: unknown };
+type NativeOptions = { method?: string; url?: string; body_toggle?: unknown; body?: unknown; raw_body?: unknown; json_body?: unknown; url_params?: unknown; url_parameters?: unknown; headers?: [string, unknown][] };
 const referralRoutes = new Set(['/v1/channel-partners/intakes/lookup', '/v1/channel-partners/intakes']);
 const forbiddenInput = new Set(['referraltoken', 'parentid', 'userid', 'organizationid', 'orgid', 'actor', 'actorid', 'emailverified', 'personid', 'token']);
 const dealerIntakePath = '/v1/channel-partners/intakes/';
@@ -72,6 +72,9 @@ const savedStepPaths = {
 
 const serverStepKinds = new Set(['AA', 'FEE', 'CONSENT']);
 const savedNomineeIssue = savedDealerIntake + 'person-consent-handoffs';
+const savedNomineeClaim = '/v1/channel-partners/named-person-consent-handoffs/claim';
+const nomineeReceiptPath = '/v1/channel-partners/person-consents/';
+const savedNomineeReceipt = nomineeReceiptPath + '{{parameters.consentId}}';
 function fileStepData(field: unknown): Record<string, unknown> | undefined {
   let input = field;
   if (typeof field === 'string') {
@@ -129,7 +132,7 @@ export function bindDealerReferral<T extends NativeOptions>(saved: NativeOptions
     if (!packet || typeof packet !== 'object' || Array.isArray(packet) || !uuid(packet.draft_id) || !Number.isSafeInteger(packet.version) || packet.version < 1 || !['bank', 'gst'].includes(packet.purpose) || typeof packet.mobile !== 'string' || !packet.mobile.trim() || typeof packet.request_id !== 'string' || !packet.request_id.trim()) throw new Error('Invalid financial scope');
     return parsed;
   }
-  const claim = saved.method === 'post' && saved.url === '/v1/channel-partners/named-person-consent-handoffs/claim';
+  const claim = saved.method === 'post' && saved.url === savedNomineeClaim;
   const issue = saved.method === 'post' && saved.url === savedNomineeIssue;
   const selfie = saved.method === 'post' && saved.url === '/v1/channel-partners/person-consents/{{parameters.consentId}}/selfie';
   const ownerKyc = saved.method === 'post' && saved.url?.startsWith(savedOwnerKycPrefix) &&
@@ -140,7 +143,7 @@ export function bindDealerReferral<T extends NativeOptions>(saved: NativeOptions
   const dossier = saved.method === 'post' && saved.url === savedStepPaths.dossier;
   const completion = saved.method === 'post' && saved.url === savedStepPaths.completion;
   const participantRoutes = new Set([
-    'get /v1/channel-partners/person-consents/{{parameters.consentId}}',
+    `get ${savedNomineeReceipt}`,
     'post /v1/channel-partners/intakes/{{parameters.draftId}}/people/{{parameters.personId}}/kyc/start',
     'post /v1/channel-partners/intakes/{{parameters.draftId}}/people/{{parameters.personId}}/kyc/sync',
   ]);
@@ -266,6 +269,7 @@ const completionSteps = {
   SUBMIT: ['review', 'submit'],
 } as const;
 type DealerQueryResult = { status: string; data?: unknown };
+type NomineeSession = { token: string; referral: string };
 type DealerStepRunner<T, R> = (options: T, omitSourceBody?: boolean) => Promise<R>;
 type DealerStepNode = { type: string; id: string };
 type DealerDraft = { draft_id: string; step_nodes?: DealerStepNode[]; version?: number; financial_aa_step?: boolean; capture_fee_step?: boolean; nominee_step?: boolean; owner_kyc_step?: boolean; owner_kyc?: { person_id: string } };
@@ -419,9 +423,21 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
   query: T,
   run: DealerStepRunner<T, R>,
   unavailable = () => new Error('Dealer onboarding step unavailable'),
-  { ownerKycStepsEnabled = false, financialReferral, evidenceReferral, evidenceSourceBody, nomineeStepsEnabled = false }:
-    { ownerKycStepsEnabled?: boolean; financialReferral?: string; evidenceReferral?: string; evidenceSourceBody?: unknown; nomineeStepsEnabled?: boolean } = {}
+  { ownerKycStepsEnabled = false, financialReferral, evidenceReferral, evidenceSourceBody, nomineeStepsEnabled = false, nomineeSession }:
+    { ownerKycStepsEnabled?: boolean; financialReferral?: string; evidenceReferral?: string; evidenceSourceBody?: unknown; nomineeStepsEnabled?: boolean; nomineeSession?: NomineeSession } = {}
 ): Promise<R> {
+  if (nomineeSession && saved.method === 'get' && saved.url === savedNomineeReceipt) {
+    const path = query.url ?? '';
+    const receipt_id = path.slice(nomineeReceiptPath.length);
+    if (query.method !== 'get' || !path.startsWith(nomineeReceiptPath) || !uuid(receipt_id)) throw unavailable();
+    const headers = (query.headers ?? []).filter(([key]) => key.trim().toLowerCase() !== 'content-type');
+    return run({
+      ...query, method: 'post', url: savedNomineeClaim, url_params: [], url_parameters: [],
+      body_toggle: true, body: [], json_body: undefined,
+      headers: [...headers, ['Content-Type', 'application/json']],
+      raw_body: JSON.stringify({ input: { receipt_id, token: nomineeSession.token, referral_token: nomineeSession.referral } }),
+    });
+  }
   if (nomineeStepsEnabled && saved.method === 'post' && saved.url === savedNomineeIssue)
     return runDealerNomineeIssue(query, run, unavailable);
   if (evidenceReferral) {
