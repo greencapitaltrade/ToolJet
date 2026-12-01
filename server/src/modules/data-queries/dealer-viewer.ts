@@ -89,7 +89,8 @@ function callerStepProof(payload: Record<string, unknown>) {
     const data = stepData(payload.data);
     return data?.operation === 'upload' && Object.prototype.hasOwnProperty.call(data, 'referral_token');
   }
-  if (payload.type === 'DOCUMENTS' && payload.kind === 'KYC') {
+  if ((payload.type === 'DOCUMENTS' && payload.kind === 'KYC') ||
+      (payload.type === 'AGREEMENT' && payload.kind === 'DIGIO')) {
     const data = stepData(payload.data);
     return data && ['token', 'receipt_id'].some(key => Object.prototype.hasOwnProperty.call(data, key));
   }
@@ -285,6 +286,8 @@ type NomineeReceipt = {
   person_id: string;
   version?: number;
   documents_step_id?: string;
+  agreement_prepared?: boolean;
+  agreement_step_id?: string;
   legacy?: boolean;
 };
 type DealerStepRunner<T, R> = (options: T, omitSourceBody?: boolean, useQueryContentType?: boolean) => Promise<R>;
@@ -315,26 +318,33 @@ function nomineeJson<T extends NativeOptions>(query: T, url: string, packet: obj
   };
 }
 
+const nomineeProof = (session: NomineeSession) => ({ token: session.token, referral_token: session.referral });
+
+async function resolveNomineeReceipt<T extends NativeOptions, R extends DealerQueryResult>(
+  query: T, run: DealerStepRunner<T, R>, session: NomineeSession, unavailable: () => Error
+): Promise<NomineeReceipt> {
+  if (query.method !== 'post') throw unavailable();
+  const view = await run(nomineeJson(query, savedNomineeClaim, { input: { ...nomineeProof(session), read_receipt: true } }), false, true);
+  const receipt = view.data as NomineeReceipt | undefined;
+  if (view.status !== 'ok' || receipt?.status !== 'accepted' || !uuid(receipt.id) || !uuid(receipt.draft_id) ||
+      typeof receipt.person_id !== 'string' || !/^[1-9][0-9]{0,18}$/.test(receipt.person_id)) throw unavailable();
+  return receipt;
+}
+
 async function runNomineeKyc<T extends NativeOptions, R extends DealerQueryResult>(
   operation: 'start' | 'sync' | 'selfie', query: T, run: DealerStepRunner<T, R>,
   session: NomineeSession, unavailable: () => Error
 ): Promise<R> {
-  const path = query.url ?? '';
-  const referralProof = { token: session.token, referral_token: session.referral };
-  if (query.method !== 'post') throw unavailable();
-  const view = await run(nomineeJson(query, savedNomineeClaim, { input: { ...referralProof, read_receipt: true } }), false, true);
-  const receipt = view.data as NomineeReceipt | undefined;
-  if (view.status !== 'ok' || receipt?.status !== 'accepted' || !uuid(receipt.id) || !uuid(receipt.draft_id) ||
-      typeof receipt.person_id !== 'string' || !/^[1-9][0-9]{0,18}$/.test(receipt.person_id)) throw unavailable();
+  const receipt = await resolveNomineeReceipt(query, run, session, unavailable);
   const draftPath = dealerIntakePath + receipt.draft_id;
   const selfie = operation === 'selfie';
   const expectedPath = selfie ? `${nomineeReceiptPath}${receipt.id}/selfie` : `${draftPath}/people/${receipt.person_id}/kyc/${operation}`;
-  if (path !== expectedPath) throw unavailable();
+  if (query.url !== expectedPath) throw unavailable();
   if (receipt.legacy === true) return run(query);
   const nodeId = receipt.documents_step_id;
   if (!validStepId(nodeId) || !Number.isSafeInteger(receipt.version) || (receipt.version as number) < 1) throw unavailable();
   const packet = { type: 'DOCUMENTS', kind: 'KYC', data: {
-    ...referralProof, operation, nodeId, person_id: receipt.person_id, receipt_id: receipt.id, version: receipt.version,
+    ...nomineeProof(session), operation, nodeId, person_id: receipt.person_id, receipt_id: receipt.id, version: receipt.version,
     ...(selfie && { selfie: JSON.parse(query.raw_body as string).input.selfie }),
   } };
   return run(nomineeJson(query, draftPath + '/steps/execute', packet), false, true);
@@ -530,8 +540,21 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
       url_params: [],
       raw_body: JSON.stringify({ type: type.toUpperCase(), kind, data }),
     });
-  if (operationPath === savedStepPaths.sign)
+  if (operationPath === savedStepPaths.sign) {
+    if (nomineeSession) {
+      const receipt = await resolveNomineeReceipt(query, run, nomineeSession, unavailable);
+      if (receipt.draft_id !== draftId) throw unavailable();
+      if (receipt.legacy !== true) {
+        const nodeId = receipt.agreement_step_id;
+        if (receipt.agreement_prepared !== true || !validStepId(nodeId) || !Number.isSafeInteger(input.version) ||
+            receipt.version !== input.version) throw unavailable();
+        return run(nomineeJson(query, draftPath + '/steps/execute', { type: 'AGREEMENT', kind: 'DIGIO', data: {
+          ...nomineeProof(nomineeSession), operation: 'sign', nodeId, version: input.version, receipt_id: receipt.id,
+        } }), false, true);
+      }
+    }
     return execute('agreement', 'DIGIO', { ...input, operation: 'sign' });
+  }
 
   const dossier = operationPath === savedStepPaths.dossier;
   const actions: Readonly<Record<string, readonly [string, string]>> = dossier ? dossierSteps : completionSteps;
