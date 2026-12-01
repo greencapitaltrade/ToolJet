@@ -465,4 +465,17 @@ test('binds protected multipart capture and fee requests to the pinned documents
   }
   assert.throws(() => bindDealerReferral(savedCapture, { ...parsedCapture, body: parsedCapture.body.map(row => row[0] === 'data' ? ['data', JSON.stringify({ ...captureInput, referral_token: 'caller-value' })] : row) }, actor));
   assert.throws(() => bindDealerReferral(savedCapture, { ...parsedCapture, body_toggle: true, raw_body: JSON.stringify({ type: 'DOCUMENTS', kind: 'FEE', data: {} }) }, actor));
+
+  const source = { body: parsedCapture.body.slice(0, 2) };
+  const withDefaults = bindDealerReferral(savedCapture, { ...parsedCapture, body: parsedCapture.body.slice(2) }, actor, source);
+  const sourceModes = [];
+  await runDealerSavedStep(savedCapture, withDefaults, async (query, omitSourceBody) => {
+    sourceModes.push(omitSourceBody);
+    if (query.method === 'get') return { status: 'ok', data: { ...pinned, version: 3, capture_fee_step: true } };
+    const body = Object.fromEntries(query.body);
+    assert.equal(body.file, file);
+    assert.equal(JSON.parse(body.data).referral_token, referral);
+    return { status: 'ok' };
+  }, undefined, { evidenceReferral: referral, evidenceSourceBody: source.body });
+  assert.deepEqual(sourceModes, [undefined, true]);
 });

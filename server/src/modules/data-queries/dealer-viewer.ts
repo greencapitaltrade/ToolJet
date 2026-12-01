@@ -260,6 +260,7 @@ const completionSteps = {
   SUBMIT: ['review', 'submit'],
 } as const;
 type DealerQueryResult = { status: string; data?: unknown };
+type DealerStepRunner<T, R> = (options: T, omitSourceBody?: boolean) => Promise<R>;
 type DealerStepNode = { type: string; id: string };
 type DealerDraft = { draft_id: string; step_nodes?: DealerStepNode[]; version?: number; financial_aa_step?: boolean; capture_fee_step?: boolean; owner_kyc_step?: boolean; owner_kyc?: { person_id: string } };
 
@@ -329,7 +330,7 @@ async function runDealerFinancialStep<T extends NativeOptions, R extends DealerQ
 type EvidencePlan = { draftId: string; operation: 'checkout' | 'refresh' } |
   { draftId: string; operation: 'upload'; input: Record<string, unknown>; file: unknown };
 
-function evidenceStepPlan(saved: NativeOptions, query: NativeOptions, unavailable: () => Error): EvidencePlan | undefined {
+function evidenceStepPlan(saved: NativeOptions, query: NativeOptions, sourceBody: unknown, unavailable: () => Error): EvidencePlan | undefined {
   if (saved.method !== 'post' || query.method !== 'post') return;
   const path = query.url ?? '';
   if (!path.startsWith(dealerIntakePath)) return;
@@ -338,20 +339,21 @@ function evidenceStepPlan(saved: NativeOptions, query: NativeOptions, unavailabl
   if (!uuid(draftId) || saved.url !== savedDealerIntake + suffix) return;
   if (suffix === 'fee/checkout' || suffix === 'fee/refresh')
     return { draftId, operation: suffix === 'fee/checkout' ? 'checkout' : 'refresh' };
-  if (suffix !== 'steps/execute' || saved.body_toggle || query.body_toggle || !Array.isArray(query.body)) return;
+  if (suffix !== 'steps/execute' || saved.body_toggle || query.body_toggle) return;
 
-  const fields = Object.fromEntries(query.body);
+  const queryRows = Array.isArray(query.body) ? query.body : [];
+  const sourceRows = Array.isArray(sourceBody) ? sourceBody : [];
+  const fields = Object.fromEntries([...queryRows, ...sourceRows]);
   if (fields.type !== 'DOCUMENTS' || fields.kind !== 'FILE') return;
   const input = fileStepData(fields.data);
   if (input?.operation !== 'upload') return;
-  if (query.body.filter(row => row[0] !== '').length !== 4 || Object.keys(fields).filter(key => key !== '').length !== 4 ||
-      !fields.file || Object.keys(input).some(key => !['operation', 'nodeId', 'code', 'version', 'location'].includes(key))) throw unavailable();
+  if (Object.keys(fields).filter(key => key !== '').length !== 4 || !fields.file ||
+      Object.keys(input).some(key => !['operation', 'nodeId', 'code', 'version', 'location'].includes(key))) throw unavailable();
   return { draftId, operation: 'upload', input, file: fields.file };
 }
 
 async function runDealerEvidenceStep<T extends NativeOptions, R extends DealerQueryResult>(
-  plan: EvidencePlan, query: T, run: (options: T) => Promise<R>, referral: string,
-  sourceBody: unknown, unavailable: () => Error
+  plan: EvidencePlan, query: T, run: DealerStepRunner<T, R>, referral: string, unavailable: () => Error
 ) {
   const draftPath = dealerIntakePath + plan.draftId;
   const view = await run({
@@ -366,10 +368,9 @@ async function runDealerEvidenceStep<T extends NativeOptions, R extends DealerQu
   const destination = { ...query, method: 'post', url: draftPath + '/steps/execute', url_params: [], url_parameters: [], json_body: undefined };
   const proof = { nodeId, operation: plan.operation, referral_token: referral };
   if (plan.operation === 'upload') {
-    if (Array.isArray(sourceBody) && sourceBody.some(row => Array.isArray(row) && row[0] !== '')) throw unavailable();
     return run({ ...destination, body_toggle: false, raw_body: undefined, body: [
       ['type', 'DOCUMENTS'], ['kind', 'FILE'], ['data', JSON.stringify({ ...plan.input, ...proof })], ['file', plan.file],
-    ] });
+    ] }, true);
   }
   return run({ ...destination, body_toggle: true, body: [],
     raw_body: JSON.stringify({ type: 'DOCUMENTS', kind: 'FEE', data: { version: draft.version, ...proof } }),
@@ -380,14 +381,14 @@ async function runDealerEvidenceStep<T extends NativeOptions, R extends DealerQu
 export async function runDealerSavedStep<T extends NativeOptions, R extends DealerQueryResult>(
   saved: NativeOptions,
   query: T,
-  run: (options: T) => Promise<R>,
+  run: DealerStepRunner<T, R>,
   unavailable = () => new Error('Dealer onboarding step unavailable'),
   { ownerKycStepsEnabled = false, financialReferral, evidenceReferral, evidenceSourceBody }:
     { ownerKycStepsEnabled?: boolean; financialReferral?: string; evidenceReferral?: string; evidenceSourceBody?: unknown } = {}
 ): Promise<R> {
   if (evidenceReferral) {
-    const plan = evidenceStepPlan(saved, query, unavailable);
-    if (plan) return runDealerEvidenceStep(plan, query, run, evidenceReferral, evidenceSourceBody, unavailable);
+    const plan = evidenceStepPlan(saved, query, evidenceSourceBody, unavailable);
+    if (plan) return runDealerEvidenceStep(plan, query, run, evidenceReferral, unavailable);
   }
   if (financialReferral) {
     const plan = financialStepPlan(saved, query, unavailable);

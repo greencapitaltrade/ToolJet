@@ -316,10 +316,10 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
         queryStatus.setStart();
 
         const promises = [];
-        const runQuery = (options: typeof parsedQueryOptions) => {
+        const runQuery = (options: typeof parsedQueryOptions, omitSourceBody = false) => {
           abortCtrl.throwIfAborted();
           return service.run(
-            sourceOptions,
+            omitSourceBody ? { ...sourceOptions, body: [] } : sourceOptions,
             options,
             `${dataSource.id}-${dataSourceOptions.environmentId}`,
             dataSourceOptions.updatedAt,
