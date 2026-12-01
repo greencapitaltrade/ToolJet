@@ -3,7 +3,7 @@ import { DataSource } from '@entities/data_source.entity';
 import type { User } from '@entities/user.entity';
 import type { AbilityService } from '@modules/ability/interfaces/IService';
 import { MODULES } from '@modules/app/constants/modules';
-import { getConfiguredOidcSettings } from '@modules/auth/oauth/configured-oidc.config';
+import { getConfiguredOidcSettings, getManagedOidcRegistrations } from '@modules/auth/oauth/configured-oidc.config';
 import { OidcActorUser, resolveThorActor, ThorActorError } from '@modules/auth/oauth/configured-oidc-workspace';
 import type { SessionUtilService } from '@modules/session/util.service';
 import { ForbiddenException } from '@nestjs/common';
@@ -103,9 +103,13 @@ export async function prepareOidcRestQuery(
   sessions?: SessionUtilService,
   viewerActor?: { userId: string; organizationId: string }
 ): Promise<{ sourceOptions: RestOptions; queryOptions: RestOptions }> {
-  const settings = getConfiguredOidcSettings();
+  const legacy = viewerActor ? undefined : getConfiguredOidcSettings();
+  const managed = viewerActor ? undefined : getManagedOidcRegistrations();
   const thorOrigin = privateServiceOrigin(process.env[OIDC_THOR_ORIGIN_ENV]);
-  if ((!viewerActor && (!settings || !thorOrigin || !sessions)) || privateServiceOrigin(source.url) !== origin) {
+  if (
+    privateServiceOrigin(source.url) !== origin ||
+    (!viewerActor && ((!legacy && !managed?.size) || !thorOrigin || !sessions))
+  ) {
     throw configuredSourceError();
   }
 
@@ -114,16 +118,27 @@ export async function prepareOidcRestQuery(
   }
   if (!user && !viewerActor) throw new QueryError('Sign in to use this connection.', '', { status: 401 });
   if (source.auth_type === 'oauth' || source.auth_type === 'oauth2') throw configuredSourceError();
+  const workspaceId = user?.organizationId;
+  const settings = managed?.get(workspaceId) ?? (legacy?.workspaceId === workspaceId ? legacy : null);
+  if (!viewerActor && !settings) throw new QueryError('Sign in to use this connection.', '', { status: 401 });
 
   try {
-    const { userId, organizationId } = viewerActor ?? await resolveThorActor(sessions, user, { ...settings, thorOrigin });
+    const { userId, organizationId } =
+      viewerActor ?? (await resolveThorActor(sessions, user, { ...settings, thorOrigin }));
     return {
       sourceOptions: {
         ...source,
         url: origin,
-        headers: [...forwardedHeaders(viewerActor ? dealerViewerHeaders(source.headers) : source.headers), ['x-gct-user-id', userId], ['x-gct-org-id', organizationId]],
+        headers: [
+          ...forwardedHeaders(viewerActor ? dealerViewerHeaders(source.headers) : source.headers),
+          ['x-gct-user-id', userId],
+          ['x-gct-org-id', organizationId],
+        ],
       },
-      queryOptions: { ...parsed, headers: forwardedHeaders(viewerActor ? dealerViewerHeaders(parsed.headers) : parsed.headers) },
+      queryOptions: {
+        ...parsed,
+        headers: forwardedHeaders(viewerActor ? dealerViewerHeaders(parsed.headers) : parsed.headers),
+      },
     };
   } catch (error) {
     if (error instanceof ThorActorError && error.status === 401) {
