@@ -160,8 +160,25 @@ test('participant claim requires the configured query and server binds both toke
   const participant = await dealerViewerActor(config, 's'.repeat(32), binding, async () => stored);
   const other = await dealerViewerActor(config, 's'.repeat(32), { ...binding, queryId: 'owner' }, async () => stored);
   assert.throws(() => bindDealerReferral(base, base, other));
-  const claim = { ...base, url: '/v1/channel-partners/named-person-consent-handoffs/claim', raw_body: '{"input":{}}' };
-  assert.deepEqual(JSON.parse(bindDealerReferral(claim, claim, participant).raw_body), { input: { referral_token: referral, token } });
+  const claim = { ...base, url: '/v1/channel-partners/person-consents/resolve', raw_body: '{"input":{}}' };
+  const bound = bindDealerReferral(claim, claim, participant);
+  assert.deepEqual(JSON.parse(bound.raw_body), { input: { referral_token: referral, token } });
+  const calls = [];
+  const run = async (query, omitSourceBody, queryContentType) => {
+    calls.push(query);
+    assert.equal(omitSourceBody, false);
+    assert.equal(queryContentType, true);
+    return query.url === claim.url
+      ? { status: 'ok', data: { draft_id: draftId, documents_step_id: 'dealer_evidence' } }
+      : { status: 'ok', data: { status: 'accepted' } };
+  };
+  await assert.rejects(runDealerSavedStep(claim, bound, run));
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await runDealerSavedStep(claim, bound, run, undefined, { nomineeSession: { token, referral } }), { status: 'ok', data: { status: 'accepted' } });
+  assert.deepEqual(calls.map(({ url }) => url), [claim.url, draftPath + '/steps/execute']);
+  assert.deepEqual(JSON.parse(calls[1].raw_body), { type: 'DOCUMENTS', kind: 'CONSENT', data: {
+    token, referral_token: referral, operation: 'claim_nominee', nodeId: 'dealer_evidence',
+  } });
   assert.throws(() => bindDealerReferral(base, base, participant));
   const receipt = { ...base, method: 'get', url: '/v1/channel-partners/person-consents/{{parameters.consentId}}' };
   assert.throws(() => bindDealerReferral(receipt, receipt, participant));
@@ -188,7 +205,7 @@ test('participant permits only pinned native person contracts and strict selfie 
   const selfie = { ...base, url: '/v1/channel-partners/person-consents/{{parameters.consentId}}/selfie', raw_body: '{"input":{"selfie":"data:image/jpeg;base64,/9j/AP/Z"}}' };
   assert.deepEqual(JSON.parse(bindDealerReferral(selfie, selfie, participant).raw_body), { input: { selfie: 'data:image/jpeg;base64,/9j/AP/Z', referral_token: referral } });
   for (const input of [{ selfie: 'x', referral_token: 'forged' }, { selfie: 2 }, { selfie: 'x', extra: 1 }, ...['/9j/AP/Z', 'data:image/jpeg;base64,/9j/AAAA', 'data:image/jpeg;base64,/9j/AP/Z=', 'data:image/jpeg;base64,' + 'A'.repeat(128 * 1024 + 1)].map(selfie => ({ selfie }))]) assert.throws(() => bindDealerReferral(selfie, { ...selfie, raw_body: JSON.stringify({ input }) }, participant));
-  for (const query of [{ ...base }, { ...base, method: 'get', url: '/v1/channel-partners/person-consents/{{parameters.other}}' }, { ...base, url: '/v1/channel-partners/named-person-consent-handoffs/claim' }]) assert.throws(() => bindDealerReferral(query, query, participant));
+  for (const query of [{ ...base }, { ...base, method: 'get', url: '/v1/channel-partners/person-consents/{{parameters.other}}' }, { ...base, url: '/v1/channel-partners/person-consents/resolve' }]) assert.throws(() => bindDealerReferral(query, query, participant));
   await assert.rejects(dealerViewerActor(config, 's'.repeat(32), { ...binding, queryId: 'unlisted' }, async () => ({ ...actor, emailVerified: true, personToken: token })));
 });
 
@@ -517,7 +534,7 @@ test('nominee receipt reads use only protected invitation and referral proof', a
   await runDealerSavedStep(saved, query, run, undefined, { nomineeSession: { token: personToken, referral } });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].options.method, 'post');
-  assert.equal(calls[0].options.url, '/v1/channel-partners/named-person-consent-handoffs/claim');
+  assert.equal(calls[0].options.url, '/v1/channel-partners/person-consents/resolve');
   assert.deepEqual(calls[0].headers, { 'Content-Type': 'application/json', 'X-GCT-Org-Id': '18' });
   assert.deepEqual(JSON.parse(calls[0].options.raw_body), { input: { receipt_id, token: personToken, referral_token: referral } });
   await assert.rejects(runDealerSavedStep(saved, { ...query, url: parsed.url + '/unexpected' }, run, undefined, { nomineeSession: { token: personToken, referral } }));
@@ -528,7 +545,7 @@ test('saved claimant KYC and selfie execute only the confirmed documents step', 
   const personId = '2139';
   const personToken = 'n'.repeat(50);
   const session = { nomineeSession: { token: personToken, referral } };
-  const bootstrap = '/v1/channel-partners/named-person-consent-handoffs/claim';
+  const bootstrap = '/v1/channel-partners/person-consents/resolve';
   const data = { id: receiptId, status: 'accepted', draft_id: draftId, person_id: personId,
     version: 4, documents_step_id: 'dealer_documents' };
   const selfie = 'data:image/jpeg;base64,/9j/AP/Z';
@@ -591,7 +608,7 @@ test('generic browser step execution cannot send owner or nominee KYC packets', 
 test('saved claimant signing checks the prepared agreement and the viewer revision', async () => {
   const id = '12345678-1234-4234-8234-123456789abc';
   const personToken = 'n'.repeat(50);
-  const bootstrap = '/v1/channel-partners/named-person-consent-handoffs/claim';
+  const bootstrap = '/v1/channel-partners/person-consents/resolve';
   const session = { nomineeSession: { token: personToken, referral } };
   const saved = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/agreement/own-sign',
     raw_body: JSON.stringify({ input: { version: 7 } }) };
