@@ -76,7 +76,7 @@ const savedNomineeClaim = '/v1/channel-partners/named-person-consent-handoffs/cl
 const nomineeReceiptPath = '/v1/channel-partners/person-consents/';
 const savedNomineeReceipt = nomineeReceiptPath + '{{parameters.consentId}}';
 const savedNomineeSelfie = savedNomineeReceipt + '/selfie';
-function fileStepData(field: unknown): Record<string, unknown> | undefined {
+function stepData(field: unknown): Record<string, unknown> | undefined {
   let input = field;
   if (typeof field === 'string') {
     try { input = JSON.parse(field); } catch { return; }
@@ -84,9 +84,16 @@ function fileStepData(field: unknown): Record<string, unknown> | undefined {
   if (input && typeof input === 'object' && Object.getPrototypeOf(input) === Object.prototype)
     return input as Record<string, unknown>;
 }
-function callerUploadProof(payload: Record<string, unknown>) {
-  const data = payload.kind === 'FILE' ? fileStepData(payload.data) : undefined;
-  return data?.operation === 'upload' && Object.prototype.hasOwnProperty.call(data, 'referral_token');
+function callerStepProof(payload: Record<string, unknown>) {
+  if (payload.kind === 'FILE') {
+    const data = stepData(payload.data);
+    return data?.operation === 'upload' && Object.prototype.hasOwnProperty.call(data, 'referral_token');
+  }
+  if (payload.type === 'DOCUMENTS' && payload.kind === 'KYC') {
+    const data = stepData(payload.data);
+    return data && ['token', 'receipt_id'].some(key => Object.prototype.hasOwnProperty.call(data, key));
+  }
+  return false;
 }
 
 function checkBrowserStep(options: NativeOptions, source: NativeOptions) {
@@ -100,7 +107,7 @@ function checkBrowserStep(options: NativeOptions, source: NativeOptions) {
     }
     if (!payload || typeof payload !== 'object' || Object.getPrototypeOf(payload) !== Object.prototype) throw invalid();
     const step = payload as Record<string, unknown>;
-    if ((typeof step.kind === 'string' && serverStepKinds.has(step.kind)) || callerUploadProof(step)) throw invalid();
+    if ((typeof step.kind === 'string' && serverStepKinds.has(step.kind)) || callerStepProof(step)) throw invalid();
     return;
   }
   const bodies = [options.body, source.body];
@@ -110,7 +117,7 @@ function checkBrowserStep(options: NativeOptions, source: NativeOptions) {
         (row[0] === 'kind' && (typeof row[1] !== 'string' || serverStepKinds.has(row[1]))))) throw invalid();
   }
   const effective = Object.fromEntries(bodies.flatMap(body => Array.isArray(body) ? body : []));
-  if (callerUploadProof(effective)) throw invalid();
+  if (callerStepProof(effective)) throw invalid();
 }
 
 /** Apply only to the fixed saved native intake operations, after template resolution. */
@@ -436,7 +443,7 @@ function evidenceStepPlan(saved: NativeOptions, query: NativeOptions, sourceBody
     : Object.fromEntries([...queryRows, ...sourceRows]);
   if (!fields) return;
   if (fields.type !== 'DOCUMENTS' || fields.kind !== 'FILE') return;
-  const input = fileStepData(fields.data);
+  const input = stepData(fields.data);
   if (input?.operation !== 'upload') return;
   if (Object.keys(fields).filter(key => key !== '').length !== 4 || !fields.file ||
       Object.keys(input).some(key => !['operation', 'nodeId', 'code', 'version', 'location'].includes(key))) throw unavailable();
