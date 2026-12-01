@@ -345,3 +345,64 @@ test('requires scoped owner financial data requests', () => {
       assert.throws(() => bindDealerReferral(saved, { ...query, url_params: params }, actor));
   }
 });
+
+test('routes the saved bank and GST requests through the pinned documents step', async () => {
+  const requestId = '10000000-0000-4000-8000-000000000001';
+  const financialPath = '/v1/channel-partners/financial-data';
+  const start = { method: 'post', url: financialPath, body_toggle: true, body: [], raw_body: '{{parameters.requestBody}}', url_params: [] };
+  const startInput = { draft_id: draftId, version: 3, purpose: 'bank', mobile: '9876543210', request_id: 'client-key', pan: 'AAAAA1234A' };
+  const attach = { ...start, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/steps/execute' };
+  const attachInput = { version: 3, purpose: 'gst', request_id: requestId, linked_account_ref: 'synthetic' };
+  const plans = [
+    [start, { ...start, raw_body: JSON.stringify({ input: startInput }) }, 'start', { version: 3, purpose: 'bank', mobile: '9876543210', request_id: 'client-key' }],
+    [attach, { ...attach, url: draftPath + '/steps/execute', raw_body: JSON.stringify({ type: 'DOCUMENTS', kind: 'FILE', data: { ...attachInput, operation: 'attach_financial_data', nodeId: 'dealer_evidence' } }) }, 'attach', attachInput],
+  ];
+  for (const [method, suffix, operation] of [['get', '', 'get'], ['post', '/sync', 'sync'], ['post', '/data', 'data']]) {
+    const saved = { method, url: financialPath + '/{{parameters.requestId}}' + suffix, url_params: [['draft_id', '{{parameters.draftId}}']] };
+    plans.push([saved, { ...saved, url: financialPath + '/' + requestId + suffix, url_params: [['draft_id', draftId]] }, operation, { version: 3, request_id: requestId }]);
+  }
+  for (const [saved, parsed, operation, input] of plans) {
+    const query = bindDealerReferral(saved, parsed, actor);
+    const calls = [];
+    const run = async (options) => {
+      calls.push(options);
+      if (options.url === draftPath) return { status: 'ok', data: { ...pinned, version: 3, financial_aa_step: true } };
+      return { status: 'ok', data: { operation } };
+    };
+    const response = await runDealerSavedStep(saved, query, run, undefined, { financialReferral: referral });
+    assert.deepEqual(response, { status: 'ok', data: { operation } });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].method, 'get');
+    assert.equal(calls[1].method, 'post');
+    assert.deepEqual(calls[1].url_params, []);
+    assert.equal(calls[1].url, draftPath + '/steps/execute');
+    assert.deepEqual(JSON.parse(calls[1].raw_body), { type: 'DOCUMENTS', kind: 'AA', data: { ...input, referral_token: referral, nodeId: 'dealer_evidence', operation } });
+
+    calls.length = 0;
+    await runDealerSavedStep(saved, query, run);
+    assert.deepEqual(calls, [query]);
+    calls.length = 0;
+    await runDealerSavedStep(saved, query, async (options) => {
+      calls.push(options);
+      return { status: 'ok', data: { ...pinned, version: 3 } };
+    }, undefined, { financialReferral: referral });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1], query);
+
+    calls.length = 0;
+    await assert.rejects(runDealerSavedStep(saved, query, async (options) => {
+      calls.push(options);
+      return { status: 'ok', data: { ...pinned, version: 3, financial_aa_step: true, step_nodes: [...pinned.step_nodes, { type: 'documents', id: 'duplicate' }] } };
+    }, undefined, { financialReferral: referral }), /Dealer onboarding step unavailable/);
+    assert.equal(calls.length, 1);
+  }
+});
+
+test('financial step rollout is opt-in administrator configuration', () => {
+  const config = { origin: 'https://dealer.example', organizationId: '18', sourceId: 'source', appId: 'app', queryIds: ['query'] };
+  const parse = (options = {}) => dealerViewerConfig(JSON.stringify({ ...config, ...options }), 's'.repeat(32));
+  assert.equal(parse().financialAaStepsEnabled, undefined);
+  assert.equal(parse({ financialAaStepsEnabled: false }).financialAaStepsEnabled, undefined);
+  assert.equal(parse({ financialAaStepsEnabled: true }).financialAaStepsEnabled, true);
+  assert.throws(() => parse({ financialAaStepsEnabled: 'true' }), /Invalid dealer viewer configuration/);
+});
