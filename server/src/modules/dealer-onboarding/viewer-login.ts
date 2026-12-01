@@ -1,4 +1,4 @@
-type Scope = { origin: string; organizationId: string; lspSecret: string };
+type Scope = { origin: string; organizationId: string; lspSecret: string; referralOrganizationId?: string };
 type Guest = { referral: string; personToken?: string };
 type Viewer = Guest & { userId: string; organizationId: string; email: string; emailVerified: true };
 type Sessions = {
@@ -28,14 +28,15 @@ export class DealerViewerLogin {
 
   async start(referral: unknown, personToken?: unknown) {
     if (typeof referral !== 'string' || !referralPattern.test(referral) || (personToken !== undefined && (typeof personToken !== 'string' || !referralPattern.test(personToken)))) return failure();
+    const referralOrganizationId = this.scope.referralOrganizationId ?? this.scope.organizationId;
     const response = await this.fetcher(new URL('/v1/channel-partners/referrals/eligibility', this.destinyOrigin).href, {
       method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
-      headers: { 'content-type': 'application/json', 'x-gct-org-id': this.scope.organizationId },
+      headers: { 'content-type': 'application/json', 'x-gct-org-id': referralOrganizationId },
       body: JSON.stringify({ referral_token: referral }),
     });
     if (!response.ok) return failure();
     const eligibility = await response.json();
-    if (eligibility?.eligible !== true || eligibility?.organization_id !== this.scope.organizationId) return failure();
+    if (eligibility?.eligible !== true || eligibility?.organization_id !== referralOrganizationId) return failure();
     const session = await this.sessions.start(this.scope, { referral, ...(typeof personToken === 'string' ? { personToken } : {}) }, 600);
     const url = await this.broker.start(session.id);
     const state = new URL(url).searchParams.get('state');

@@ -4,7 +4,7 @@ import type { ApplicantSessionScope } from '../applicant-session/store';
 export const DEALER_VIEWER_ENV = 'TOOLJET_DEALER_VIEWER';
 export const DEALER_VIEWER_COOKIE = '__Host-tj-dealer-viewer';
 type Binding = { sourceId: string; appId: string; appVersionId: string; currentVersionId: string; queryId: string; isPublic: boolean; origin?: string; site?: string; cookie?: string };
-type Config = ApplicantSessionScope & { sourceId: string; appId: string; queryIds: string[]; participantClaimQueryId?: string };
+type Config = ApplicantSessionScope & { sourceId: string; appId: string; queryIds: string[]; participantClaimQueryId?: string; referralOrganizationId?: string };
 type Actor = { userId?: unknown; organizationId?: unknown; email?: unknown; emailVerified?: unknown; referral?: unknown; personToken?: unknown };
 
 export function dealerViewerConfig(raw?: string, secret?: string): Config | null {
@@ -16,8 +16,15 @@ export function dealerViewerConfig(raw?: string, secret?: string): Config | null
       typeof value.organizationId !== 'string' || !/^[1-9][0-9]{0,18}$/.test(value.organizationId) || typeof value.sourceId !== 'string' || !value.sourceId || typeof value.appId !== 'string' || !value.appId ||
       !Array.isArray(value.queryIds) || !value.queryIds.length || !value.queryIds.every((id: unknown) => typeof id === 'string' && id)) throw new Error();
     if (value.participantClaimQueryId !== undefined && (typeof value.participantClaimQueryId !== 'string' || !value.queryIds.includes(value.participantClaimQueryId))) throw new Error();
-    const lspSecret = createHmac('sha256', secret).update('tooljet-dealer-viewer-session-v1\0').update(value.sourceId).digest('hex');
-    return { origin: value.origin, organizationId: value.organizationId, lspSecret, sourceId: value.sourceId, appId: value.appId, queryIds: value.queryIds, participantClaimQueryId: value.participantClaimQueryId };
+    const { referralOrganizationId } = value;
+    if (referralOrganizationId !== undefined && (typeof referralOrganizationId !== 'string' || !/^[1-9][0-9]{0,18}$/.test(referralOrganizationId) ||
+      (referralOrganizationId.length === 19 && referralOrganizationId > '9223372036854775807'))) throw new Error();
+    const sessionScope = referralOrganizationId && referralOrganizationId !== value.organizationId
+      ? 'tooljet-dealer-viewer-referral-session-v1\0' + JSON.stringify([value.sourceId, referralOrganizationId])
+      : 'tooljet-dealer-viewer-session-v1\0' + value.sourceId;
+    const lspSecret = createHmac('sha256', secret).update(sessionScope).digest('hex');
+    return { origin: value.origin, organizationId: value.organizationId, lspSecret, sourceId: value.sourceId, appId: value.appId, queryIds: value.queryIds, participantClaimQueryId: value.participantClaimQueryId,
+      ...(referralOrganizationId && { referralOrganizationId }) };
   } catch { throw new Error('Invalid dealer viewer configuration'); }
 }
 
@@ -35,7 +42,7 @@ export async function dealerViewerActor(raw: string, secret: string, binding: Bi
     typeof actor.referral !== 'string' || !/^[A-Za-z0-9_-]{39,1021}$/.test(actor.referral)) throw new Error('Dealer viewer unavailable');
   if (actor.personToken !== undefined && (typeof actor.personToken !== 'string' || !/^[A-Za-z0-9_-]{39,1021}$/.test(actor.personToken))) throw new Error('Dealer viewer unavailable');
   if (actor.personToken === undefined && binding.queryId === config.participantClaimQueryId) throw new Error('Dealer viewer unavailable');
-  return { userId: actor.userId, organizationId: config.organizationId, referral: actor.referral, email: actor.email, ...(typeof actor.personToken === 'string' ? { personToken: actor.personToken, participantClaim: binding.queryId === config.participantClaimQueryId } : {}) };
+  return { userId: actor.userId, organizationId: actor.organizationId, referral: actor.referral, email: actor.email, ...(typeof actor.personToken === 'string' ? { personToken: actor.personToken, participantClaim: binding.queryId === config.participantClaimQueryId } : {}) };
 }
 
 
