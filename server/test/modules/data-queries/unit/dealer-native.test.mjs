@@ -594,22 +594,19 @@ test('saved claimant KYC and selfie execute only the confirmed documents step', 
   }
 });
 
-test('generic browser step execution rejects caller-supplied claimant proof', () => {
+test('generic browser step execution cannot send owner or nominee KYC packets', () => {
   const saved = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/steps/execute' };
   const url = draftPath + '/steps/execute';
-  for (const [key, value] of [['token', 'candidate'], ['receipt_id', 'candidate']]) {
-    const data = { operation: 'sync', referral_token: referral, [key]: value };
-    const packet = { type: 'DOCUMENTS', kind: 'KYC', data };
+  for (const type of ['DETAILS', 'DOCUMENTS']) {
+    const data = { operation: 'sync', referral_token: referral };
+    const packet = { type, kind: 'KYC', data };
     assert.throws(() => bindDealerReferral(saved, {
       ...base, url, raw_body: JSON.stringify(packet),
     }, actor));
     assert.throws(() => bindDealerReferral(saved, {
-      ...base, url, body_toggle: false, body: [['type', 'DOCUMENTS']],
+      ...base, url, body_toggle: false, body: [['type', type]],
     }, actor, { body: [['kind', 'KYC'], ['data', JSON.stringify(data)]] }));
   }
-  const owner = { ...base, url, raw_body: JSON.stringify({ type: 'DETAILS', kind: 'KYC',
-    data: { operation: 'sync', referral_token: referral } }) };
-  assert.equal(bindDealerReferral(saved, owner, actor), owner);
 });
 
 test('saved claimant signing checks the prepared agreement and the viewer revision', async () => {

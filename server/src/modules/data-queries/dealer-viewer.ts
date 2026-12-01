@@ -68,7 +68,7 @@ const savedStepPaths = {
   completion: savedDealerIntake + 'referral-completion',
 };
 
-const serverStepKinds = new Set(['AA', 'FEE', 'CONSENT']);
+const serverStepKinds = new Set(['AA', 'FEE', 'CONSENT', 'KYC']);
 const savedNomineeIssue = savedDealerIntake + 'person-consent-handoffs';
 const savedNomineeClaim = '/v1/channel-partners/named-person-consent-handoffs/claim';
 const nomineeReceiptPath = '/v1/channel-partners/person-consents/';
@@ -87,8 +87,7 @@ function callerStepProof(payload: Record<string, unknown>) {
     const data = stepData(payload.data);
     return data?.operation === 'upload' && Object.prototype.hasOwnProperty.call(data, 'referral_token');
   }
-  if ((payload.type === 'DOCUMENTS' && payload.kind === 'KYC') ||
-      (payload.type === 'AGREEMENT' && payload.kind === 'DIGIO')) {
+  if (payload.type === 'AGREEMENT' && payload.kind === 'DIGIO') {
     const data = stepData(payload.data);
     return data && ['token', 'receipt_id'].some(key => Object.prototype.hasOwnProperty.call(data, key));
   }
