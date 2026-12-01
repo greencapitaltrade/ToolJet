@@ -310,7 +310,7 @@ export function withoutContentType(headers: [string, unknown][] = []) {
   return headers.filter(([key]) => key.trim().toLowerCase() !== 'content-type');
 }
 
-function nomineeJson<T extends NativeOptions>(query: T, url: string, packet: object): T {
+function jsonStepOptions<T extends NativeOptions>(query: T, url: string, packet: object): T {
   return { ...query, method: 'post', url, url_params: [], url_parameters: [],
     body_toggle: true, body: [], json_body: undefined,
     headers: [...withoutContentType(query.headers), ['Content-Type', 'application/json']],
@@ -324,7 +324,7 @@ async function resolveNomineeReceipt<T extends NativeOptions, R extends DealerQu
   query: T, run: DealerStepRunner<T, R>, session: NomineeSession, unavailable: () => Error
 ): Promise<NomineeReceipt> {
   if (query.method !== 'post') throw unavailable();
-  const view = await run(nomineeJson(query, savedNomineeClaim, { input: { ...nomineeProof(session), read_receipt: true } }), false, true);
+  const view = await run(jsonStepOptions(query, savedNomineeClaim, { input: { ...nomineeProof(session), read_receipt: true } }), false, true);
   const receipt = view.data as NomineeReceipt | undefined;
   if (view.status !== 'ok' || receipt?.status !== 'accepted' || !uuid(receipt.id) || !uuid(receipt.draft_id) ||
       typeof receipt.person_id !== 'string' || !/^[1-9][0-9]{0,18}$/.test(receipt.person_id)) throw unavailable();
@@ -347,7 +347,7 @@ async function runNomineeKyc<T extends NativeOptions, R extends DealerQueryResul
     ...nomineeProof(session), operation, nodeId, person_id: receipt.person_id, receipt_id: receipt.id, version: receipt.version,
     ...(selfie && { selfie: JSON.parse(query.raw_body as string).input.selfie }),
   } };
-  return run(nomineeJson(query, draftPath + '/steps/execute', packet), false, true);
+  return run(jsonStepOptions(query, draftPath + '/steps/execute', packet), false, true);
 }
 
 async function runDealerNomineeIssue<T extends NativeOptions, R extends DealerQueryResult>(
@@ -407,7 +407,7 @@ function financialStepPlan(saved: NativeOptions, query: NativeOptions, unavailab
 async function runDealerFinancialStep<T extends NativeOptions, R extends DealerQueryResult>(
   plan: NonNullable<ReturnType<typeof financialStepPlan>>,
   query: T,
-  run: (options: T) => Promise<R>,
+  run: DealerStepRunner<T, R>,
   referral: string,
   unavailable: () => Error
 ) {
@@ -421,13 +421,9 @@ async function runDealerFinancialStep<T extends NativeOptions, R extends DealerQ
   if (draft.financial_aa_step !== true) return run(query);
   const nodeId = dealerNode(draft, 'documents');
   if (!nodeId || !Number.isSafeInteger(draft.version) || (draft.version as number) < 1) throw unavailable();
-  return run({
-    ...query, method: 'post', url: draftPath + '/steps/execute', url_params: [], url_parameters: [],
-    body_toggle: true, body: [], json_body: undefined,
-    raw_body: JSON.stringify({ type: 'DOCUMENTS', kind: 'AA', data: {
-      version: draft.version, ...plan.input, referral_token: referral, nodeId, operation: plan.operation,
-    } }),
-  });
+  return run(jsonStepOptions(query, draftPath + '/steps/execute', { type: 'DOCUMENTS', kind: 'AA', data: {
+    version: draft.version, ...plan.input, referral_token: referral, nodeId, operation: plan.operation,
+  } }), false, true);
 }
 
 type EvidencePlan = { draftId: string; operation: 'checkout' | 'refresh' } |
@@ -480,9 +476,9 @@ async function runDealerEvidenceStep<T extends NativeOptions, R extends DealerQu
       ['type', 'DOCUMENTS'], ['kind', 'FILE'], ['data', JSON.stringify({ ...plan.input, ...proof })], ['file', plan.file],
     ] }, true);
   }
-  return run({ ...destination, body_toggle: true, body: [],
-    raw_body: JSON.stringify({ type: 'DOCUMENTS', kind: 'FEE', data: { version: draft.version, ...proof } }),
-  });
+  return run(jsonStepOptions(query, destination.url, {
+    type: 'DOCUMENTS', kind: 'FEE', data: { version: draft.version, ...proof },
+  }), false, true);
 }
 
 /** Called after validating the saved query path and binding the authenticated actor. */
@@ -498,7 +494,7 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
     const path = query.url ?? '';
     const receipt_id = path.slice(nomineeReceiptPath.length);
     if (query.method !== 'get' || !path.startsWith(nomineeReceiptPath) || !uuid(receipt_id)) throw unavailable();
-    return run(nomineeJson(query, savedNomineeClaim, { input: {
+    return run(jsonStepOptions(query, savedNomineeClaim, { input: {
       receipt_id, token: nomineeSession.token, referral_token: nomineeSession.referral,
     } }), false, true);
   }
@@ -548,7 +544,7 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
         const nodeId = receipt.agreement_step_id;
         if (receipt.agreement_prepared !== true || !validStepId(nodeId) || !Number.isSafeInteger(input.version) ||
             receipt.version !== input.version) throw unavailable();
-        return run(nomineeJson(query, draftPath + '/steps/execute', { type: 'AGREEMENT', kind: 'DIGIO', data: {
+        return run(jsonStepOptions(query, draftPath + '/steps/execute', { type: 'AGREEMENT', kind: 'DIGIO', data: {
           ...nomineeProof(nomineeSession), operation: 'sign', nodeId, version: input.version, receipt_id: receipt.id,
         } }), false, true);
       }
