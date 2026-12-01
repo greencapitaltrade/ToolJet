@@ -160,6 +160,7 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
       let nativeDealerViewer = false;
       let ownerKycStepsEnabled = false;
       let financialReferral: string | undefined;
+      let evidenceReferral: string | undefined;
       let { sourceOptions, parsedQueryOptions, service } = await this.fetchServiceAndParsedParams(
         dataSource,
         dataQuery,
@@ -236,6 +237,9 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
             ownerKycStepsEnabled = dealerConfig?.ownerKycStepsEnabled === true;
             if (dealerConfig?.financialAaStepsEnabled === true && !viewerActor.personToken) {
               financialReferral = viewerActor.referral;
+            }
+            if (dealerConfig?.captureFeeStepsEnabled === true && !viewerActor.personToken) {
+              evidenceReferral = viewerActor.referral;
             }
           } catch {
             throw new QueryError('Invalid dealer intake body.', '', { status: 400 });
@@ -339,7 +343,7 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
               parsedQueryOptions,
               runQuery,
               () => new QueryError('Dealer onboarding step unavailable.', '', { status: 409 }),
-              { ownerKycStepsEnabled, financialReferral }
+              { ownerKycStepsEnabled, financialReferral, evidenceReferral, evidenceSourceBody: sourceOptions.body }
             )
           : runQuery(parsedQueryOptions);
         promises.push(queryPromise);

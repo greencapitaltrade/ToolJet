@@ -422,3 +422,47 @@ test('rejects caller AA packets on the generic execute query before either rollo
     assert.throws(() => bindDealerReferral(saved, { ...parsed, ...transport }, actor), /Invalid dealer financial step/);
   }
 });
+
+test('binds protected multipart capture and fee requests to the pinned documents node', async () => {
+  const file = { base64Data: 'c3ludGhldGlj', name: 'fixture.pdf', type: 'application/pdf' };
+  const savedCapture = { method: 'post', url: '/v1/channel-partners/intakes/{{parameters.draftId}}/steps/execute', body_toggle: false };
+  const captureInput = { nodeId: 'ui_document', operation: 'upload', code: 'proprietorship_proof', version: 3 };
+  const parsedCapture = { ...savedCapture, url: draftPath + '/steps/execute', body: [['type', 'DOCUMENTS'], ['kind', 'FILE'], ['data', JSON.stringify(captureInput)], ['file', file]] };
+  const savedFee = { method: 'post', url: '/v1/channel-partners/intakes/{{parameters.draftId}}/fee/checkout', body: [] };
+  for (const [saved, parsed, operation] of [
+    [savedCapture, parsedCapture, 'upload'],
+    [savedFee, { ...savedFee, url: draftPath + '/fee/checkout' }, 'checkout'],
+    [{ ...savedFee, url: savedFee.url.replace('checkout', 'refresh') }, { ...savedFee, url: draftPath + '/fee/refresh' }, 'refresh'],
+  ]) {
+    const legacy = bindDealerReferral(saved, parsed, actor);
+    const calls = [];
+    const run = async (options) => {
+      calls.push(options);
+      if (options.url === draftPath) return { status: 'ok', data: { ...pinned, version: 3, capture_fee_step: true } };
+      return { status: 'ok', data: { operation } };
+    };
+    await runDealerSavedStep(saved, legacy, run, undefined, { evidenceReferral: referral });
+    assert.deepEqual(calls.map(({ method, url }) => [method, url]), [['get', draftPath], ['post', draftPath + '/steps/execute']]);
+    if (operation === 'upload') {
+      const body = Object.fromEntries(calls[1].body);
+      assert.equal(body.file, file);
+      assert.deepEqual(JSON.parse(body.data), { ...captureInput, nodeId: 'dealer_evidence', referral_token: referral });
+      assert.equal(calls[1].body_toggle, false);
+    } else {
+      assert.deepEqual(JSON.parse(calls[1].raw_body), { type: 'DOCUMENTS', kind: 'FEE', data: { nodeId: 'dealer_evidence', version: 3, operation, referral_token: referral } });
+    }
+    calls.length = 0;
+    await runDealerSavedStep(saved, legacy, run);
+    assert.deepEqual(calls, [legacy]);
+
+    calls.length = 0;
+    await runDealerSavedStep(saved, legacy, async options => {
+      calls.push(options);
+      return { status: 'ok', data: { ...pinned, version: 3 } };
+    }, undefined, { evidenceReferral: referral });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1], legacy);
+  }
+  assert.throws(() => bindDealerReferral(savedCapture, { ...parsedCapture, body: parsedCapture.body.map(row => row[0] === 'data' ? ['data', JSON.stringify({ ...captureInput, referral_token: 'caller-value' })] : row) }, actor));
+  assert.throws(() => bindDealerReferral(savedCapture, { ...parsedCapture, body_toggle: true, raw_body: JSON.stringify({ type: 'DOCUMENTS', kind: 'FEE', data: {} }) }, actor));
+});
