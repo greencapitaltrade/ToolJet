@@ -543,3 +543,55 @@ test('nominee receipt reads use only protected invitation and referral proof', a
   assert.deepEqual(JSON.parse(calls[0].options.raw_body), { input: { receipt_id, token: personToken, referral_token: referral } });
   await assert.rejects(runDealerSavedStep(saved, { ...query, url: parsed.url + '/unexpected' }, run, undefined, { nomineeSession: { token: personToken, referral } }));
 });
+
+test('saved claimant KYC and selfie execute only the confirmed documents step', async () => {
+  const receiptId = '12345678-1234-4234-8234-123456789abc';
+  const personId = '2139';
+  const personToken = 'n'.repeat(50);
+  const session = { nomineeSession: { token: personToken, referral } };
+  const bootstrap = '/v1/channel-partners/named-person-consent-handoffs/claim';
+  const data = { id: receiptId, status: 'accepted', draft_id: draftId, person_id: personId,
+    version: 4, documents_step_id: 'dealer_documents' };
+  const selfie = 'data:image/jpeg;base64,/9j/AP/Z';
+  for (const operation of ['start', 'sync', 'selfie']) {
+    const selfieQuery = operation === 'selfie';
+    const saved = { ...base, method: 'post',
+      url: selfieQuery ? '/v1/channel-partners/person-consents/{{parameters.consentId}}/selfie' :
+        `/v1/channel-partners/intakes/{{parameters.draftId}}/people/{{parameters.personId}}/kyc/${operation}`,
+      raw_body: selfieQuery ? JSON.stringify({ input: { selfie } }) : '{"input":{}}' };
+    const parsed = { ...saved, url: selfieQuery ? `/v1/channel-partners/person-consents/${receiptId}/selfie` :
+      `${draftPath}/people/${personId}/kyc/${operation}` };
+    const query = bindDealerReferral(saved, parsed, { ...actor, personToken });
+    const calls = [];
+    const run = async (options, _omitBody, useQueryContentType) => {
+      calls.push({ options, useQueryContentType });
+      return { status: 'ok', data };
+    };
+    await runDealerSavedStep(saved, query, run);
+    assert.deepEqual(calls.map(x => x.options), [query]);
+    calls.length = 0;
+    await runDealerSavedStep(saved, query, run, undefined, session);
+    assert.deepEqual(calls.map(x => x.options.url), [bootstrap, draftPath + '/steps/execute']);
+    assert.ok(calls.every(x => x.useQueryContentType === true));
+    assert.deepEqual(JSON.parse(calls[0].options.raw_body), { input: {
+      token: personToken, referral_token: referral, read_receipt: true,
+    } });
+    assert.deepEqual(JSON.parse(calls[1].options.raw_body), { type: 'DOCUMENTS', kind: 'KYC', data: {
+      person_id: personId, nodeId: 'dealer_documents', operation, version: 4, receipt_id: receiptId,
+      token: personToken, referral_token: referral, ...(selfieQuery && { selfie }),
+    } });
+    const legacy = [];
+    await runDealerSavedStep(saved, query, async options => {
+      legacy.push(options);
+      return { status: 'ok', data: { ...data, legacy: true } };
+    }, undefined, session);
+    assert.equal(legacy.length, 2);
+    assert.equal(legacy[1], query);
+    const blocked = [];
+    await assert.rejects(runDealerSavedStep(saved, query, async options => {
+      blocked.push(options);
+      return { status: 'ok', data: { ...data, id: draftId, person_id: '888', draft_id: receiptId } };
+    }, undefined, session));
+    assert.deepEqual(blocked.map(x => x.url), [bootstrap]);
+  }
+});
