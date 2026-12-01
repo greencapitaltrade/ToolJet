@@ -70,6 +70,7 @@ const serverStepKinds = new Set(['AA', 'FEE', 'CONSENT', 'KYC', 'REFERRAL']);
 
 const dealerOperations = {
   issue_nominee: 'owner',
+  nominee_invitations: 'owner',
   save_draft: 'owner',
   owner_kyc_start: 'owner',
   owner_kyc_sync: 'owner',
@@ -282,6 +283,11 @@ export function bindDealerReferral<T extends NativeOptions>(saved: NativeOptions
     if (Object.keys(input).length !== 1 || typeof input.slot_id !== 'string' || !input.slot_id.length) throw invalid();
     return bound();
   }
+  if (operation === 'nominee_invitations') {
+    if (input.action === 'STATUS' ? Object.keys(input).length !== 1 :
+      input.action !== 'REVOKE' || Object.keys(input).length !== 2 || !uuid(input.id)) throw invalid();
+    return bound();
+  }
   if (saved.url === '/v1/channel-partners/intakes') {
     const packet = input as Record<string, unknown>;
     const pan = typeof packet.pan === 'string' ? packet.pan.trim().toUpperCase() : '';
@@ -391,8 +397,9 @@ async function runNomineeKyc<T extends NativeOptions, R extends DealerQueryResul
   return run(jsonStepOptions(query, draftPath + '/steps/execute', packet), false, true);
 }
 
-async function runDealerNomineeIssue<T extends NativeOptions, R extends DealerQueryResult>(
-  query: T, run: DealerStepRunner<T, R>, unavailable: () => Error
+async function runDealerNomineeStep<T extends NativeOptions, R extends DealerQueryResult>(
+  savedOperation: 'issue_nominee' | 'nominee_invitations', query: T,
+  run: DealerStepRunner<T, R>, unavailable: () => Error
 ) {
   const draftId = parsedDraftId(query);
   if (!draftId) throw unavailable();
@@ -403,9 +410,11 @@ async function runDealerNomineeIssue<T extends NativeOptions, R extends DealerQu
   if (draft.nominee_step !== true) throw unavailable();
   const nodeId = dealerNode(draft, 'documents');
   if (!nodeId || !Number.isSafeInteger(draft.version) || (draft.version as number) < 1) throw unavailable();
-  const { slot_id, referral_token } = JSON.parse(query.raw_body as string).input;
+  const { action, id, slot_id, referral_token } = JSON.parse(query.raw_body as string).input;
+  const step = savedOperation === 'issue_nominee' ? { operation: 'issue_nominee', slot_id } :
+    action === 'STATUS' ? { operation: 'list_nominee_invitations' } : { operation: 'revoke_nominee', id };
   return run(jsonStepOptions(query, draftPath + '/steps/execute', { type: 'DOCUMENTS', kind: 'CONSENT', data: {
-      nodeId, operation: 'issue_nominee', version: draft.version, slot_id, referral_token,
+    nodeId, version: draft.version, referral_token, ...step,
   } }), false, true);
 }
 
@@ -550,7 +559,8 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
     const operation = savedOperation === 'nominee_kyc_start' ? 'start' : savedOperation === 'nominee_kyc_sync' ? 'sync' : 'selfie';
     return runNomineeKyc(operation, query, run, nomineeSession, unavailable);
   }
-  if (savedOperation === 'issue_nominee') return runDealerNomineeIssue(query, run, unavailable);
+  if (savedOperation === 'issue_nominee' || savedOperation === 'nominee_invitations')
+    return runDealerNomineeStep(savedOperation, query, run, unavailable);
   const evidence = evidenceStepPlan(saved, query, evidenceSourceBody, unavailable);
   if (evidence) {
     if (!evidenceReferral) throw unavailable();

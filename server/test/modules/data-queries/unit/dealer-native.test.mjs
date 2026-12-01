@@ -686,3 +686,51 @@ test('saved claimant signing checks the prepared agreement and the viewer revisi
     body: [['kind', 'DIGIO'], ['data', JSON.stringify(proof)]],
   }));
 });
+
+test('owner nominee invitation management resolves the pinned case scene and passes only scoped input', async () => {
+  const id = '12345678-1234-4234-8234-123456789abc';
+  for (const [input, operation] of [
+    [{ action: 'STATUS' }, 'list_nominee_invitations'],
+    [{ action: 'REVOKE', id }, 'revoke_nominee'],
+  ]) {
+    const [saved, query] = savedStep('nominee_invitations', input);
+    const calls = [];
+    await runDealerSavedStep(saved, query, async (options, omitSourceBody, useQueryContentType) => {
+      calls.push(options);
+      if (options.method === 'get') return { status: 'ok', data: { ...pinned, nominee_step: true, version: 3 } };
+      assert.equal(useQueryContentType, true);
+      return { status: 'ok' };
+    });
+    assert.deepEqual(calls.map(({ method, url }) => [method, url]), [['get', draftPath], ['post', draftPath + '/steps/execute']]);
+    assert.deepEqual(JSON.parse(calls[1].raw_body), {
+      type: 'DOCUMENTS',
+      kind: 'CONSENT',
+      data: { operation, nodeId: 'dealer_evidence', version: 3, referral_token: referral, ...(input.id && { id }) },
+    });
+  }
+
+  for (const input of [
+    { action: 'STATUS', id },
+    { action: 'REVOKE' },
+    { action: 'REVOKE', id: 'invalid' },
+    { action: 'REVOKE', id, referral_token: 'browser-proof' },
+    { action: 'REVOKE', id, nodeId: 'foreign-step' },
+    { action: 'REVOKE', id, version: 4 },
+  ]) assert.throws(() => savedStep('nominee_invitations', input));
+  assert.throws(() => savedStep('nominee_invitations', { action: 'STATUS' }, { ...actor, personToken: 'n'.repeat(50) }));
+
+  const [saved, query] = savedStep('nominee_invitations', { action: 'REVOKE', id });
+  for (const readback of [
+    { ...pinned, version: 3 },
+    { ...pinned, draft_id: id, nominee_step: true, version: 3 },
+    { ...pinned, step_nodes: [], nominee_step: true, version: 3 },
+  ]) {
+    let calls = 0;
+    await assert.rejects(runDealerSavedStep(saved, query, async options => {
+      assert.equal(options.method, 'get');
+      calls++;
+      return { status: 'ok', data: readback };
+    }));
+    assert.equal(calls, 1);
+  }
+});
