@@ -4,7 +4,7 @@ import type { ApplicantSessionScope } from '../applicant-session/store';
 export const DEALER_VIEWER_ENV = 'TOOLJET_DEALER_VIEWER';
 export const DEALER_VIEWER_COOKIE = '__Host-tj-dealer-viewer';
 type Binding = { sourceId: string; appId: string; appVersionId: string; currentVersionId: string; queryId: string; isPublic: boolean; origin?: string; site?: string; cookie?: string };
-type Config = ApplicantSessionScope & { sourceId: string; appId: string; queryIds: string[]; participantClaimQueryId?: string; referralOrganizationId?: string; financialAaStepsEnabled?: boolean; captureFeeStepsEnabled?: boolean; nomineeStepsEnabled?: boolean };
+type Config = ApplicantSessionScope & { sourceId: string; appId: string; queryIds: string[]; participantClaimQueryId?: string; referralOrganizationId?: string; financialAaStepsEnabled?: boolean; captureFeeStepsEnabled?: boolean };
 type Actor = { userId?: unknown; organizationId?: unknown; email?: unknown; emailVerified?: unknown; referral?: unknown; personToken?: unknown };
 
 export function dealerViewerConfig(raw?: string, secret?: string): Config | null {
@@ -16,12 +16,11 @@ export function dealerViewerConfig(raw?: string, secret?: string): Config | null
       typeof value.organizationId !== 'string' || !/^[1-9][0-9]{0,18}$/.test(value.organizationId) || typeof value.sourceId !== 'string' || !value.sourceId || typeof value.appId !== 'string' || !value.appId ||
       !Array.isArray(value.queryIds) || !value.queryIds.length || !value.queryIds.every((id: unknown) => typeof id === 'string' && id)) throw new Error();
     if (value.participantClaimQueryId !== undefined && (typeof value.participantClaimQueryId !== 'string' || !value.queryIds.includes(value.participantClaimQueryId))) throw new Error();
-    const { referralOrganizationId, financialAaStepsEnabled, captureFeeStepsEnabled, nomineeStepsEnabled } = value;
+    const { referralOrganizationId, financialAaStepsEnabled, captureFeeStepsEnabled } = value;
     if (referralOrganizationId !== undefined && (typeof referralOrganizationId !== 'string' || !/^[1-9][0-9]{0,18}$/.test(referralOrganizationId) ||
       (referralOrganizationId.length === 19 && referralOrganizationId > '9223372036854775807'))) throw new Error();
     if (financialAaStepsEnabled !== undefined && typeof financialAaStepsEnabled !== 'boolean') throw new Error();
     if (captureFeeStepsEnabled !== undefined && typeof captureFeeStepsEnabled !== 'boolean') throw new Error();
-    if (nomineeStepsEnabled !== undefined && typeof nomineeStepsEnabled !== 'boolean') throw new Error();
     const sessionScope = referralOrganizationId && referralOrganizationId !== value.organizationId
       ? 'tooljet-dealer-viewer-referral-session-v1\0' + JSON.stringify([value.sourceId, referralOrganizationId])
       : 'tooljet-dealer-viewer-session-v1\0' + value.sourceId;
@@ -29,8 +28,7 @@ export function dealerViewerConfig(raw?: string, secret?: string): Config | null
     return { origin: value.origin, organizationId: value.organizationId, lspSecret, sourceId: value.sourceId, appId: value.appId, queryIds: value.queryIds, participantClaimQueryId: value.participantClaimQueryId,
       ...(referralOrganizationId && { referralOrganizationId }),
       ...(financialAaStepsEnabled && { financialAaStepsEnabled }),
-      ...(captureFeeStepsEnabled && { captureFeeStepsEnabled }),
-      ...(nomineeStepsEnabled && { nomineeStepsEnabled }) };
+      ...(captureFeeStepsEnabled && { captureFeeStepsEnabled }) };
   } catch { throw new Error('Invalid dealer viewer configuration'); }
 }
 
@@ -285,7 +283,6 @@ type NomineeReceipt = {
   documents_step_id?: string;
   agreement_prepared?: boolean;
   agreement_step_id?: string;
-  legacy?: boolean;
 };
 type DealerStepRunner<T, R> = (options: T, omitSourceBody?: boolean, useQueryContentType?: boolean) => Promise<R>;
 type DealerStepNode = { type: string; id: string };
@@ -337,7 +334,6 @@ async function runNomineeKyc<T extends NativeOptions, R extends DealerQueryResul
   const selfie = operation === 'selfie';
   const expectedPath = selfie ? `${nomineeReceiptPath}${receipt.id}/selfie` : `${draftPath}/people/${receipt.person_id}/kyc/${operation}`;
   if (query.url !== expectedPath) throw unavailable();
-  if (receipt.legacy === true) return run(query);
   const nodeId = receipt.documents_step_id;
   if (!validStepId(nodeId) || !Number.isSafeInteger(receipt.version) || (receipt.version as number) < 1) throw unavailable();
   const packet = { type: 'DOCUMENTS', kind: 'KYC', data: {
@@ -360,16 +356,13 @@ async function runDealerNomineeIssue<T extends NativeOptions, R extends DealerQu
   });
   const draft = view.data as DealerDraft | null;
   if (view.status !== 'ok' || draft?.draft_id !== draftId) throw unavailable();
-  if (draft.nominee_step !== true) return run(query);
+  if (draft.nominee_step !== true) throw unavailable();
   const nodeId = dealerNode(draft, 'documents');
   if (!nodeId || !Number.isSafeInteger(draft.version) || (draft.version as number) < 1) throw unavailable();
   const { slot_id, referral_token } = JSON.parse(query.raw_body as string).input;
-  return run({
-    ...query, url: draftPath + '/steps/execute', url_params: [], url_parameters: [],
-    raw_body: JSON.stringify({ type: 'DOCUMENTS', kind: 'CONSENT', data: {
+  return run(jsonStepOptions(query, draftPath + '/steps/execute', { type: 'DOCUMENTS', kind: 'CONSENT', data: {
       nodeId, operation: 'issue_nominee', version: draft.version, slot_id, referral_token,
-    } }),
-  });
+  } }), false, true);
 }
 
 function financialStepPlan(saved: NativeOptions, query: NativeOptions, unavailable: () => Error) {
@@ -484,10 +477,11 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
   query: T,
   run: DealerStepRunner<T, R>,
   unavailable = () => new Error('Dealer onboarding step unavailable'),
-  { financialReferral, evidenceReferral, evidenceSourceBody, nomineeStepsEnabled = false, nomineeSession }:
-    { financialReferral?: string; evidenceReferral?: string; evidenceSourceBody?: unknown; nomineeStepsEnabled?: boolean; nomineeSession?: NomineeSession } = {}
+  { financialReferral, evidenceReferral, evidenceSourceBody, nomineeSession }:
+    { financialReferral?: string; evidenceReferral?: string; evidenceSourceBody?: unknown; nomineeSession?: NomineeSession } = {}
 ): Promise<R> {
-  if (nomineeSession && saved.method === 'get' && saved.url === savedNomineeReceipt) {
+  if (saved.method === 'get' && saved.url === savedNomineeReceipt) {
+    if (!nomineeSession) throw unavailable();
     const path = query.url ?? '';
     const receipt_id = path.slice(nomineeReceiptPath.length);
     if (query.method !== 'get' || !path.startsWith(nomineeReceiptPath) || !uuid(receipt_id)) throw unavailable();
@@ -495,12 +489,15 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
       receipt_id, token: nomineeSession.token, referral_token: nomineeSession.referral,
     } }), false, true);
   }
-  if (nomineeSession && saved.method === 'post') {
+  if (saved.method === 'post') {
     const operation = saved.url === savedNomineeSelfie ? 'selfie' : saved.raw_body === '{"input":{}}' &&
       (['start', 'sync'] as const).find(action => saved.url === savedOwnerKycPrefix + action);
-    if (operation) return runNomineeKyc(operation, query, run, nomineeSession, unavailable);
+    if (operation) {
+      if (!nomineeSession) throw unavailable();
+      return runNomineeKyc(operation, query, run, nomineeSession, unavailable);
+    }
   }
-  if (nomineeStepsEnabled && saved.method === 'post' && saved.url === savedNomineeIssue)
+  if (saved.method === 'post' && saved.url === savedNomineeIssue)
     return runDealerNomineeIssue(query, run, unavailable);
   if (evidenceReferral) {
     const plan = evidenceStepPlan(saved, query, evidenceSourceBody, unavailable);
@@ -537,14 +534,12 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
     if (nomineeSession) {
       const receipt = await resolveNomineeReceipt(query, run, nomineeSession, unavailable);
       if (receipt.draft_id !== draftId) throw unavailable();
-      if (receipt.legacy !== true) {
-        const nodeId = receipt.agreement_step_id;
-        if (receipt.agreement_prepared !== true || !validStepId(nodeId) || !Number.isSafeInteger(input.version) ||
-            receipt.version !== input.version) throw unavailable();
-        return run(jsonStepOptions(query, draftPath + '/steps/execute', { type: 'AGREEMENT', kind: 'DIGIO', data: {
-          ...nomineeProof(nomineeSession), operation: 'sign', nodeId, version: input.version, receipt_id: receipt.id,
-        } }), false, true);
-      }
+      const nodeId = receipt.agreement_step_id;
+      if (receipt.agreement_prepared !== true || !validStepId(nodeId) || !Number.isSafeInteger(input.version) ||
+          receipt.version !== input.version) throw unavailable();
+      return run(jsonStepOptions(query, draftPath + '/steps/execute', { type: 'AGREEMENT', kind: 'DIGIO', data: {
+        ...nomineeProof(nomineeSession), operation: 'sign', nodeId, version: input.version, receipt_id: receipt.id,
+      } }), false, true);
     }
     return execute('agreement', 'DIGIO', { ...input, operation: 'sign' });
   }

@@ -499,19 +499,16 @@ test('nominee issuance uses the held owner referral and the pinned documents ste
     if (options.method === 'get') return { status: 'ok', data: { ...pinned, version: 3, nominee_step: true } };
     return { status: 'ok' };
   };
-  await runDealerSavedStep(saved, query, run, undefined, { nomineeStepsEnabled: true });
+  await runDealerSavedStep(saved, query, run);
   assert.equal(calls.length, 2);
   assert.equal(calls[1].url, draftPath + '/steps/execute');
   assert.deepEqual(JSON.parse(calls[1].raw_body), { type: 'DOCUMENTS', kind: 'CONSENT', data: { nodeId: 'dealer_evidence', operation: 'issue_nominee', version: 3, slot_id: 'person2', referral_token: referral } });
   calls.length = 0;
-  await runDealerSavedStep(saved, query, run);
-  assert.deepEqual(calls, [query]);
-  calls.length = 0;
-  await runDealerSavedStep(saved, query, async options => {
+  await assert.rejects(runDealerSavedStep(saved, query, async options => {
     calls.push(options);
     return { status: 'ok', data: { ...pinned, version: 3 } };
-  }, undefined, { nomineeStepsEnabled: true });
-  assert.equal(calls[1], query);
+  }));
+  assert.equal(calls.length, 1);
   const browser = { ...saved, url: draftPath + '/steps/execute', raw_body: '{"type":"DOCUMENTS","kind":"CONSENT","data":{}}' };
   assert.throws(() => bindDealerReferral(browser, browser, actor));
 });
@@ -529,10 +526,8 @@ test('nominee receipt reads use only protected invitation and referral proof', a
     calls.push({ options, omitSourceBody, headers: Object.fromEntries([...(options.headers ?? []), ...source]) });
     return { status: 'ok' };
   };
-  await runDealerSavedStep(saved, query, run);
-  assert.equal(calls[0].options, query);
-  assert.equal(calls[0].headers['Content-Type'], 'application/x-www-form-urlencoded');
-  calls.length = 0;
+  await assert.rejects(runDealerSavedStep(saved, query, run));
+  assert.equal(calls.length, 0);
   await runDealerSavedStep(saved, query, run, undefined, { nomineeSession: { token: personToken, referral } });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].options.method, 'post');
@@ -565,9 +560,8 @@ test('saved claimant KYC and selfie execute only the confirmed documents step', 
       calls.push({ options, useQueryContentType });
       return { status: 'ok', data };
     };
-    await runDealerSavedStep(saved, query, run);
-    assert.deepEqual(calls.map(x => x.options), [query]);
-    calls.length = 0;
+    await assert.rejects(runDealerSavedStep(saved, query, run));
+    assert.equal(calls.length, 0);
     await runDealerSavedStep(saved, query, run, undefined, session);
     assert.deepEqual(calls.map(x => x.options.url), [bootstrap, draftPath + '/steps/execute']);
     assert.ok(calls.every(x => x.useQueryContentType === true));
@@ -578,13 +572,12 @@ test('saved claimant KYC and selfie execute only the confirmed documents step', 
       person_id: personId, nodeId: 'dealer_documents', operation, version: 4, receipt_id: receiptId,
       token: personToken, referral_token: referral, ...(selfieQuery && { selfie }),
     } });
-    const legacy = [];
-    await runDealerSavedStep(saved, query, async options => {
-      legacy.push(options);
-      return { status: 'ok', data: { ...data, legacy: true } };
-    }, undefined, session);
-    assert.equal(legacy.length, 2);
-    assert.equal(legacy[1], query);
+    const unpinned = [];
+    await assert.rejects(runDealerSavedStep(saved, query, async options => {
+      unpinned.push(options);
+      return { status: 'ok', data: { ...data, documents_step_id: undefined, version: undefined } };
+    }, undefined, session));
+    assert.equal(unpinned.length, 1);
     const blocked = [];
     await assert.rejects(runDealerSavedStep(saved, query, async options => {
       blocked.push(options);
@@ -637,13 +630,8 @@ test('saved claimant signing checks the prepared agreement and the viewer revisi
     assert.deepEqual(calls.map(x => x.options.url), [bootstrap]);
   }
   calls.length = 0;
-  await runDealerSavedStep(saved, query, relay({ ...receipt, legacy: true }), undefined, session);
-  const legacy = calls[1].options;
-  assert.equal(legacy.url, draftPath + '/steps/execute');
-  assert.deepEqual(JSON.parse(legacy.raw_body), { type: 'AGREEMENT', kind: 'DIGIO', data: { operation: 'sign', version: 7, referral_token: referral } });
-  calls.length = 0;
-  await runDealerSavedStep(saved, query, relay(receipt));
-  assert.deepEqual(calls.map(x => x.options), [legacy]);
+  await assert.rejects(runDealerSavedStep(saved, query, relay({ ...receipt, agreement_step_id: undefined }), undefined, session));
+  assert.deepEqual(calls.map(x => x.options.url), [bootstrap]);
   const execute = { ...base, url: draftPath + '/steps/execute' };
   const proof = { operation: 'sign', token: 'candidate', receipt_id: id };
   assert.throws(() => bindDealerReferral(execute, { ...execute, raw_body: JSON.stringify({ type: 'AGREEMENT', kind: 'DIGIO', data: proof }) }, actor));
