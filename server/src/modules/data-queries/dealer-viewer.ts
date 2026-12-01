@@ -4,7 +4,7 @@ import type { ApplicantSessionScope } from '../applicant-session/store';
 export const DEALER_VIEWER_ENV = 'TOOLJET_DEALER_VIEWER';
 export const DEALER_VIEWER_COOKIE = '__Host-tj-dealer-viewer';
 type Binding = { sourceId: string; appId: string; appVersionId: string; currentVersionId: string; queryId: string; isPublic: boolean; origin?: string; site?: string; cookie?: string };
-type Config = ApplicantSessionScope & { sourceId: string; appId: string; queryIds: string[]; participantClaimQueryId?: string; referralOrganizationId?: string; ownerKycStepsEnabled?: boolean; financialAaStepsEnabled?: boolean; captureFeeStepsEnabled?: boolean; nomineeStepsEnabled?: boolean };
+type Config = ApplicantSessionScope & { sourceId: string; appId: string; queryIds: string[]; participantClaimQueryId?: string; referralOrganizationId?: string; financialAaStepsEnabled?: boolean; captureFeeStepsEnabled?: boolean; nomineeStepsEnabled?: boolean };
 type Actor = { userId?: unknown; organizationId?: unknown; email?: unknown; emailVerified?: unknown; referral?: unknown; personToken?: unknown };
 
 export function dealerViewerConfig(raw?: string, secret?: string): Config | null {
@@ -16,10 +16,9 @@ export function dealerViewerConfig(raw?: string, secret?: string): Config | null
       typeof value.organizationId !== 'string' || !/^[1-9][0-9]{0,18}$/.test(value.organizationId) || typeof value.sourceId !== 'string' || !value.sourceId || typeof value.appId !== 'string' || !value.appId ||
       !Array.isArray(value.queryIds) || !value.queryIds.length || !value.queryIds.every((id: unknown) => typeof id === 'string' && id)) throw new Error();
     if (value.participantClaimQueryId !== undefined && (typeof value.participantClaimQueryId !== 'string' || !value.queryIds.includes(value.participantClaimQueryId))) throw new Error();
-    const { referralOrganizationId, ownerKycStepsEnabled, financialAaStepsEnabled, captureFeeStepsEnabled, nomineeStepsEnabled } = value;
+    const { referralOrganizationId, financialAaStepsEnabled, captureFeeStepsEnabled, nomineeStepsEnabled } = value;
     if (referralOrganizationId !== undefined && (typeof referralOrganizationId !== 'string' || !/^[1-9][0-9]{0,18}$/.test(referralOrganizationId) ||
       (referralOrganizationId.length === 19 && referralOrganizationId > '9223372036854775807'))) throw new Error();
-    if (ownerKycStepsEnabled !== undefined && typeof ownerKycStepsEnabled !== 'boolean') throw new Error();
     if (financialAaStepsEnabled !== undefined && typeof financialAaStepsEnabled !== 'boolean') throw new Error();
     if (captureFeeStepsEnabled !== undefined && typeof captureFeeStepsEnabled !== 'boolean') throw new Error();
     if (nomineeStepsEnabled !== undefined && typeof nomineeStepsEnabled !== 'boolean') throw new Error();
@@ -29,7 +28,6 @@ export function dealerViewerConfig(raw?: string, secret?: string): Config | null
     const lspSecret = createHmac('sha256', secret).update(sessionScope).digest('hex');
     return { origin: value.origin, organizationId: value.organizationId, lspSecret, sourceId: value.sourceId, appId: value.appId, queryIds: value.queryIds, participantClaimQueryId: value.participantClaimQueryId,
       ...(referralOrganizationId && { referralOrganizationId }),
-      ...(ownerKycStepsEnabled && { ownerKycStepsEnabled }),
       ...(financialAaStepsEnabled && { financialAaStepsEnabled }),
       ...(captureFeeStepsEnabled && { captureFeeStepsEnabled }),
       ...(nomineeStepsEnabled && { nomineeStepsEnabled }) };
@@ -292,7 +290,7 @@ type NomineeReceipt = {
 };
 type DealerStepRunner<T, R> = (options: T, omitSourceBody?: boolean, useQueryContentType?: boolean) => Promise<R>;
 type DealerStepNode = { type: string; id: string };
-type DealerDraft = { draft_id: string; step_nodes?: DealerStepNode[]; version?: number; financial_aa_step?: boolean; capture_fee_step?: boolean; nominee_step?: boolean; owner_kyc_step?: boolean; owner_kyc?: { person_id: string } };
+type DealerDraft = { draft_id: string; step_nodes?: DealerStepNode[]; version?: number; financial_aa_step?: boolean; capture_fee_step?: boolean; nominee_step?: boolean; owner_kyc?: { person_id: string } };
 
 function dealerNode(draft: DealerDraft, stepType: string) {
   if (!Array.isArray(draft.step_nodes)) return;
@@ -487,8 +485,8 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
   query: T,
   run: DealerStepRunner<T, R>,
   unavailable = () => new Error('Dealer onboarding step unavailable'),
-  { ownerKycStepsEnabled = false, financialReferral, evidenceReferral, evidenceSourceBody, nomineeStepsEnabled = false, nomineeSession }:
-    { ownerKycStepsEnabled?: boolean; financialReferral?: string; evidenceReferral?: string; evidenceSourceBody?: unknown; nomineeStepsEnabled?: boolean; nomineeSession?: NomineeSession } = {}
+  { financialReferral, evidenceReferral, evidenceSourceBody, nomineeStepsEnabled = false, nomineeSession }:
+    { financialReferral?: string; evidenceReferral?: string; evidenceSourceBody?: unknown; nomineeStepsEnabled?: boolean; nomineeSession?: NomineeSession } = {}
 ): Promise<R> {
   if (nomineeSession && saved.method === 'get' && saved.url === savedNomineeReceipt) {
     const path = query.url ?? '';
@@ -516,7 +514,7 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
   const operationPath = Object.values(savedStepPaths).find(path => path === saved.url);
   const kycOperation = saved.raw_body === '{{parameters.requestBody}}' && saved.url?.startsWith(savedOwnerKycPrefix)
     ? saved.url.slice(savedOwnerKycPrefix.length) : undefined;
-  const ownerKyc = ownerKycStepsEnabled && ownerKycOperations.has(kycOperation ?? '');
+  const ownerKyc = ownerKycOperations.has(kycOperation ?? '');
   if (saved.method !== 'post' || (!operationPath && !ownerKyc)) return run(query);
   const path = query.url ?? '';
   const draftId = path.slice(dealerIntakePath.length).split('/')[0];
@@ -563,16 +561,15 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
   const draft = view.data as DealerDraft | null;
   if (view.status !== 'ok' || draft?.draft_id !== draftId)
     throw unavailable();
-  if (ownerKyc) {
-    if (!kycPath || draft.owner_kyc?.person_id !== kycPath[1]) throw unavailable();
-    if (draft.owner_kyc_step !== true) return run(query);
-  }
+  if (ownerKyc && (!kycPath || draft.owner_kyc?.person_id !== kycPath[1])) throw unavailable();
   const nodeFor = (stepType: string) => dealerNode(draft, stepType);
   const nodeId = nodeFor(type);
   if (!nodeId) throw unavailable();
 
   if (kycPath)
-    return execute(type, 'KYC', { ...input, person_id: kycPath[1], nodeId, operation });
+    return run(jsonStepOptions(query, draftPath + '/steps/execute', { type: 'DETAILS', kind: 'KYC',
+      data: { ...input, person_id: kycPath[1], nodeId, operation },
+    }), false, true);
 
   let result = await execute(type, 'REFERRAL', operation === 'progress'
     ? { nodeId, operation, referral_token: input.referral_token }

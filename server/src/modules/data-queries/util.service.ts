@@ -159,7 +159,6 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
       // The native parser resolves options in place. Preserve the saved route before applying request parameters.
       const savedRestOptions = { ...dataQuery.options };
       let nativeDealerViewer = false;
-      let ownerKycStepsEnabled = false;
       let financialReferral: string | undefined;
       let evidenceReferral: string | undefined;
       let nomineeStepsEnabled = false;
@@ -237,7 +236,6 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
           try {
             parsedQueryOptions = bindDealerReferral(savedRestOptions, parsedQueryOptions, viewerActor, sourceOptions);
             nativeDealerViewer = true;
-            ownerKycStepsEnabled = dealerConfig?.ownerKycStepsEnabled === true;
             nomineeStepsEnabled = dealerConfig?.nomineeStepsEnabled === true && !viewerActor.personToken;
             if (dealerConfig?.nomineeStepsEnabled === true && viewerActor.personToken) {
               nomineeSession = { token: viewerActor.personToken, referral: viewerActor.referral };
@@ -355,7 +353,7 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
               parsedQueryOptions,
               runQuery,
               () => new QueryError('Dealer onboarding step unavailable.', '', { status: 409 }),
-              { ownerKycStepsEnabled, financialReferral, evidenceReferral, evidenceSourceBody: sourceOptions.body, nomineeStepsEnabled, nomineeSession }
+              { financialReferral, evidenceReferral, evidenceSourceBody: sourceOptions.body, nomineeStepsEnabled, nomineeSession }
             )
           : runQuery(parsedQueryOptions);
         promises.push(queryPromise);

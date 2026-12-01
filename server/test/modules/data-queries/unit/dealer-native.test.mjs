@@ -227,7 +227,7 @@ test('completion is owner-only and accepts the exact advertised action packet', 
     assert.throws(() => bindDealerReferral(completion, { ...completion, raw_body: JSON.stringify({ input }) }, actor));
 });
 
-test('owner KYC uses the pinned shared step while an older Destiny reader keeps its route', async () => {
+test('owner KYC uses only the pinned shared step and sends JSON', async () => {
   const personId = '9007199254740993';
   for (const operation of ['start', 'sync', 'selfie']) {
     const saved = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/people/{{parameters.personId}}/kyc/' + operation,
@@ -236,46 +236,35 @@ test('owner KYC uses the pinned shared step while an older Destiny reader keeps 
     const parsed = { ...saved, url: draftPath + '/people/' + personId + '/kyc/' + operation, raw_body: JSON.stringify({ input }) };
     const query = bindDealerReferral(saved, parsed, actor);
     const calls = [];
-    const run = async (request, draft) => {
-      calls.push(request);
+    const view = { ...pinned, owner_kyc: { person_id: personId } };
+    const run = (draft) => async (request, omitSourceBody, useQueryContentType) => {
+      calls.push({ request, omitSourceBody, useQueryContentType });
       return { status: 'ok', data: request.method === 'get' ? draft : { id: 'provider-request' } };
     };
-    const supported = { ...pinned, owner_kyc_step: true, owner_kyc: { person_id: personId } };
-    const enabled = { ownerKycStepsEnabled: true };
-    assert.deepEqual(await runDealerSavedStep(saved, query, request => run(request, supported), undefined, enabled), {
+    assert.deepEqual(await runDealerSavedStep(saved, query, run(view)), {
       status: 'ok', data: { id: 'provider-request' },
     });
-    assert.deepEqual(calls.map(({ method, url }) => [method, url]), [
+    assert.deepEqual(calls.map(({ request: { method, url } }) => [method, url]), [
       ['get', draftPath], ['post', draftPath + '/steps/execute'],
     ]);
-    assert.deepEqual(JSON.parse(calls[1].raw_body), {
+    const write = calls[1];
+    assert.equal(write.omitSourceBody, false);
+    assert.equal(write.useQueryContentType, true);
+    assert.equal(effectiveHeaders(write.request, write.useQueryContentType)['Content-Type'], 'application/json');
+    assert.deepEqual(JSON.parse(write.request.raw_body), {
       type: 'DETAILS', kind: 'KYC',
       data: { ...input, person_id: personId, referral_token: referral, nodeId: 'business_identity', operation },
     });
 
     calls.length = 0;
-    await runDealerSavedStep(saved, query, request => run(request, { ...pinned, owner_kyc: supported.owner_kyc }), undefined, enabled);
-    assert.equal(calls[1], query);
-    calls.length = 0;
-    await assert.rejects(runDealerSavedStep(saved, query, request =>
-      run(request, { ...supported, owner_kyc: { person_id: '1' } }), undefined, enabled));
+    await assert.rejects(runDealerSavedStep(saved, query, run({ ...view, step_nodes: [] })));
     assert.equal(calls.length, 1);
-    await assert.rejects(runDealerSavedStep(saved, { ...query, url: query.url.replace('/kyc/' + operation, '/kyc/invalid') }, request =>
-      run(request, supported), undefined, enabled));
     calls.length = 0;
-    await runDealerSavedStep(saved, query, request => run(request, supported));
-    assert.deepEqual(calls, [query]);
+    await assert.rejects(runDealerSavedStep(saved, query, run({ ...view, owner_kyc: { person_id: '1' } })));
+    assert.equal(calls.length, 1);
+    await assert.rejects(runDealerSavedStep(saved, { ...query, url: query.url.replace('/kyc/' + operation, '/kyc/invalid') }, run(view)));
+    assert.equal(calls.length, 1);
   }
-});
-
-test('owner KYC step rollout is opt-in administrator configuration', () => {
-  const baseConfig = { origin: 'https://owner.example.test', organizationId: '18', appId: 'app', sourceId: 'destiny', queryIds: ['kyc'] };
-  const parse = (ownerKycStepsEnabled) =>
-    dealerViewerConfig(JSON.stringify({ ...baseConfig, ownerKycStepsEnabled }), 's'.repeat(32));
-  assert.equal(parse(undefined).ownerKycStepsEnabled, undefined);
-  assert.equal(parse(false).ownerKycStepsEnabled, undefined);
-  assert.equal(parse(true).ownerKycStepsEnabled, true);
-  assert.throws(() => parse('true'));
 });
 
 test('owner KYC injects held referral only into versioned owner packets', () => {
