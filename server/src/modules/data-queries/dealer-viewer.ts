@@ -75,6 +75,7 @@ const savedNomineeIssue = savedDealerIntake + 'person-consent-handoffs';
 const savedNomineeClaim = '/v1/channel-partners/named-person-consent-handoffs/claim';
 const nomineeReceiptPath = '/v1/channel-partners/person-consents/';
 const savedNomineeReceipt = nomineeReceiptPath + '{{parameters.consentId}}';
+const savedNomineeSelfie = savedNomineeReceipt + '/selfie';
 function fileStepData(field: unknown): Record<string, unknown> | undefined {
   let input = field;
   if (typeof field === 'string') {
@@ -134,7 +135,7 @@ export function bindDealerReferral<T extends NativeOptions>(saved: NativeOptions
   }
   const claim = saved.method === 'post' && saved.url === savedNomineeClaim;
   const issue = saved.method === 'post' && saved.url === savedNomineeIssue;
-  const selfie = saved.method === 'post' && saved.url === '/v1/channel-partners/person-consents/{{parameters.consentId}}/selfie';
+  const selfie = saved.method === 'post' && saved.url === savedNomineeSelfie;
   const ownerKyc = saved.method === 'post' && saved.url?.startsWith(savedOwnerKycPrefix) &&
     ownerKycOperations.has(saved.url.slice(savedOwnerKycPrefix.length));
   const ownerPacket = ownerKyc && saved.raw_body === '{{parameters.requestBody}}';
@@ -270,6 +271,15 @@ const completionSteps = {
 } as const;
 type DealerQueryResult = { status: string; data?: unknown };
 type NomineeSession = { token: string; referral: string };
+type NomineeReceipt = {
+  id: string;
+  status: string;
+  draft_id: string;
+  person_id: string;
+  version?: number;
+  documents_step_id?: string;
+  legacy?: boolean;
+};
 type DealerStepRunner<T, R> = (options: T, omitSourceBody?: boolean, useQueryContentType?: boolean) => Promise<R>;
 type DealerStepNode = { type: string; id: string };
 type DealerDraft = { draft_id: string; step_nodes?: DealerStepNode[]; version?: number; financial_aa_step?: boolean; capture_fee_step?: boolean; nominee_step?: boolean; owner_kyc_step?: boolean; owner_kyc?: { person_id: string } };
@@ -278,12 +288,49 @@ function dealerNode(draft: DealerDraft, stepType: string) {
   if (!Array.isArray(draft.step_nodes)) return;
   const matches = draft.step_nodes.filter(node => node?.type === stepType);
   const nodeId = matches[0]?.id;
-  if (matches.length === 1 && typeof nodeId === 'string' &&
-      /^[a-z][a-z0-9_]{0,63}$/.test(nodeId) && !['constructor', 'prototype'].includes(nodeId)) return nodeId;
+  if (matches.length === 1 && validStepId(nodeId)) return nodeId;
+}
+
+function validStepId(nodeId: unknown): nodeId is string {
+  return typeof nodeId === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(nodeId) &&
+    !['constructor', 'prototype'].includes(nodeId);
 }
 
 export function withoutContentType(headers: [string, unknown][] = []) {
   return headers.filter(([key]) => key.trim().toLowerCase() !== 'content-type');
+}
+
+function nomineeJson<T extends NativeOptions>(query: T, url: string, packet: object): T {
+  return { ...query, method: 'post', url, url_params: [], url_parameters: [],
+    body_toggle: true, body: [], json_body: undefined,
+    headers: [...withoutContentType(query.headers), ['Content-Type', 'application/json']],
+    raw_body: JSON.stringify(packet),
+  };
+}
+
+async function runNomineeKyc<T extends NativeOptions, R extends DealerQueryResult>(
+  operation: 'start' | 'sync' | 'selfie', query: T, run: DealerStepRunner<T, R>,
+  session: NomineeSession, unavailable: () => Error
+): Promise<R> {
+  const path = query.url ?? '';
+  const referralProof = { token: session.token, referral_token: session.referral };
+  if (query.method !== 'post') throw unavailable();
+  const view = await run(nomineeJson(query, savedNomineeClaim, { input: { ...referralProof, read_receipt: true } }), false, true);
+  const receipt = view.data as NomineeReceipt | undefined;
+  if (view.status !== 'ok' || receipt?.status !== 'accepted' || !uuid(receipt.id) || !uuid(receipt.draft_id) ||
+      typeof receipt.person_id !== 'string' || !/^[1-9][0-9]{0,18}$/.test(receipt.person_id)) throw unavailable();
+  const draftPath = dealerIntakePath + receipt.draft_id;
+  const selfie = operation === 'selfie';
+  const expectedPath = selfie ? `${nomineeReceiptPath}${receipt.id}/selfie` : `${draftPath}/people/${receipt.person_id}/kyc/${operation}`;
+  if (path !== expectedPath) throw unavailable();
+  if (receipt.legacy === true) return run(query);
+  const nodeId = receipt.documents_step_id;
+  if (!validStepId(nodeId) || !Number.isSafeInteger(receipt.version) || (receipt.version as number) < 1) throw unavailable();
+  const packet = { type: 'DOCUMENTS', kind: 'KYC', data: {
+    ...referralProof, operation, nodeId, person_id: receipt.person_id, receipt_id: receipt.id, version: receipt.version,
+    ...(selfie && { selfie: JSON.parse(query.raw_body as string).input.selfie }),
+  } };
+  return run(nomineeJson(query, draftPath + '/steps/execute', packet), false, true);
 }
 
 async function runDealerNomineeIssue<T extends NativeOptions, R extends DealerQueryResult>(
@@ -434,12 +481,14 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
     const path = query.url ?? '';
     const receipt_id = path.slice(nomineeReceiptPath.length);
     if (query.method !== 'get' || !path.startsWith(nomineeReceiptPath) || !uuid(receipt_id)) throw unavailable();
-    return run({
-      ...query, method: 'post', url: savedNomineeClaim, url_params: [], url_parameters: [],
-      body_toggle: true, body: [], json_body: undefined,
-      headers: [...withoutContentType(query.headers), ['Content-Type', 'application/json']],
-      raw_body: JSON.stringify({ input: { receipt_id, token: nomineeSession.token, referral_token: nomineeSession.referral } }),
-    }, false, true);
+    return run(nomineeJson(query, savedNomineeClaim, { input: {
+      receipt_id, token: nomineeSession.token, referral_token: nomineeSession.referral,
+    } }), false, true);
+  }
+  if (nomineeSession && saved.method === 'post') {
+    const operation = saved.url === savedNomineeSelfie ? 'selfie' : saved.raw_body === '{"input":{}}' &&
+      (['start', 'sync'] as const).find(action => saved.url === savedOwnerKycPrefix + action);
+    if (operation) return runNomineeKyc(operation, query, run, nomineeSession, unavailable);
   }
   if (nomineeStepsEnabled && saved.method === 'post' && saved.url === savedNomineeIssue)
     return runDealerNomineeIssue(query, run, unavailable);
