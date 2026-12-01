@@ -595,3 +595,21 @@ test('saved claimant KYC and selfie execute only the confirmed documents step', 
     assert.deepEqual(blocked.map(x => x.url), [bootstrap]);
   }
 });
+
+test('generic browser step execution rejects caller-supplied claimant proof', () => {
+  const saved = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/steps/execute' };
+  const url = draftPath + '/steps/execute';
+  for (const [key, value] of [['token', 'candidate'], ['receipt_id', 'candidate']]) {
+    const data = { operation: 'sync', referral_token: referral, [key]: value };
+    const packet = { type: 'DOCUMENTS', kind: 'KYC', data };
+    assert.throws(() => bindDealerReferral(saved, {
+      ...base, url, raw_body: JSON.stringify(packet),
+    }, actor));
+    assert.throws(() => bindDealerReferral(saved, {
+      ...base, url, body_toggle: false, body: [['type', 'DOCUMENTS']],
+    }, actor, { body: [['kind', 'KYC'], ['data', JSON.stringify(data)]] }));
+  }
+  const owner = { ...base, url, raw_body: JSON.stringify({ type: 'DETAILS', kind: 'KYC',
+    data: { operation: 'sync', referral_token: referral } }) };
+  assert.equal(bindDealerReferral(saved, owner, actor), owner);
+});
