@@ -465,6 +465,19 @@ test('binds protected multipart capture and fee requests to the pinned documents
   }
   assert.throws(() => bindDealerReferral(savedCapture, { ...parsedCapture, body: parsedCapture.body.map(row => row[0] === 'data' ? ['data', JSON.stringify({ ...captureInput, referral_token: 'caller-value' })] : row) }, actor));
   assert.throws(() => bindDealerReferral(savedCapture, { ...parsedCapture, body_toggle: true, raw_body: JSON.stringify({ type: 'DOCUMENTS', kind: 'FEE', data: {} }) }, actor));
+  for (const bodyField of ['raw_body', 'json_body']) {
+    const savedRaw = { ...savedCapture, body_toggle: true };
+    const rawUpload = { type: 'DOCUMENTS', kind: 'FILE', data: captureInput, file };
+    const parsedRaw = { ...parsedCapture, body_toggle: true, [bodyField]: rawUpload };
+    assert.throws(() => bindDealerReferral(savedRaw, { ...parsedRaw, [bodyField]: { ...rawUpload, data: { ...captureInput, referral_token: 'caller-value' } } }, actor));
+    const trusted = bindDealerReferral(savedRaw, parsedRaw, actor);
+    await runDealerSavedStep(savedRaw, trusted, async (query, omitSourceBody) => {
+      if (query.method === 'get') return { status: 'ok', data: { ...pinned, version: 3, capture_fee_step: true } };
+      assert.equal(omitSourceBody, true);
+      assert.equal(JSON.parse(Object.fromEntries(query.body).data).referral_token, referral);
+      return { status: 'ok' };
+    }, undefined, { evidenceReferral: referral });
+  }
 
   const source = { body: parsedCapture.body.slice(0, 2) };
   const withDefaults = bindDealerReferral(savedCapture, { ...parsedCapture, body: parsedCapture.body.slice(2) }, actor, source);

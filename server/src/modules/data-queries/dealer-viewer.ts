@@ -77,6 +77,10 @@ function fileStepData(field: unknown): Record<string, unknown> | undefined {
   if (input && typeof input === 'object' && Object.getPrototypeOf(input) === Object.prototype)
     return input as Record<string, unknown>;
 }
+function callerUploadProof(payload: Record<string, unknown>) {
+  const data = payload.kind === 'FILE' ? fileStepData(payload.data) : undefined;
+  return data?.operation === 'upload' && Object.prototype.hasOwnProperty.call(data, 'referral_token');
+}
 
 function checkBrowserStep(options: NativeOptions, source: NativeOptions) {
   if (options.method !== 'post' || !/^\/v1\/channel-partners\/intakes\/[^/]+\/steps\/execute$/i.test(options.url ?? '')) return;
@@ -88,8 +92,8 @@ function checkBrowserStep(options: NativeOptions, source: NativeOptions) {
       try { payload = JSON.parse(payload); } catch { throw invalid(); }
     }
     if (!payload || typeof payload !== 'object' || Object.getPrototypeOf(payload) !== Object.prototype) throw invalid();
-    const { kind } = payload as Record<string, unknown>;
-    if (typeof kind === 'string' && serverStepKinds.has(kind)) throw invalid();
+    const step = payload as Record<string, unknown>;
+    if ((typeof step.kind === 'string' && serverStepKinds.has(step.kind)) || callerUploadProof(step)) throw invalid();
     return;
   }
   const bodies = [options.body, source.body];
@@ -99,8 +103,7 @@ function checkBrowserStep(options: NativeOptions, source: NativeOptions) {
         (row[0] === 'kind' && (typeof row[1] !== 'string' || serverStepKinds.has(row[1]))))) throw invalid();
   }
   const effective = Object.fromEntries(bodies.flatMap(body => Array.isArray(body) ? body : []));
-  const data = effective.kind === 'FILE' ? fileStepData(effective.data) : undefined;
-  if (data?.operation === 'upload' && Object.prototype.hasOwnProperty.call(data, 'referral_token')) throw invalid();
+  if (callerUploadProof(effective)) throw invalid();
 }
 
 /** Apply only to the fixed saved native intake operations, after template resolution. */
@@ -339,11 +342,16 @@ function evidenceStepPlan(saved: NativeOptions, query: NativeOptions, sourceBody
   if (!uuid(draftId) || saved.url !== savedDealerIntake + suffix) return;
   if (suffix === 'fee/checkout' || suffix === 'fee/refresh')
     return { draftId, operation: suffix === 'fee/checkout' ? 'checkout' : 'refresh' };
-  if (suffix !== 'steps/execute' || saved.body_toggle || query.body_toggle) return;
+  if (suffix !== 'steps/execute' || !!saved.body_toggle !== !!query.body_toggle) return;
 
   const queryRows = Array.isArray(query.body) ? query.body : [];
   const sourceRows = Array.isArray(sourceBody) ? sourceBody : [];
-  const fields = Object.fromEntries([...queryRows, ...sourceRows]);
+  const raw = query.raw_body || query.json_body;
+  // The multipart serializer takes object-valued raw bodies as field maps.
+  const fields = query.body_toggle
+    ? (raw && typeof raw === 'object' && Object.getPrototypeOf(raw) === Object.prototype ? raw as Record<string, unknown> : undefined)
+    : Object.fromEntries([...queryRows, ...sourceRows]);
+  if (!fields) return;
   if (fields.type !== 'DOCUMENTS' || fields.kind !== 'FILE') return;
   const input = fileStepData(fields.data);
   if (input?.operation !== 'upload') return;
