@@ -111,11 +111,7 @@ export class ConfigService implements IConfigService {
       .filter(
         (envVar) =>
           !envVar.startsWith('TOOLJET_DEALER_') &&
-          ![
-            BORROWER_ONBOARDING_ENV,
-            OIDC_REST_SOURCES_ENV,
-            OIDC_THOR_ORIGIN_ENV,
-          ].includes(envVar)
+          ![BORROWER_ONBOARDING_ENV, OIDC_REST_SOURCES_ENV, OIDC_THOR_ORIGIN_ENV].includes(envVar)
       );
 
     return whitelistedConfigVars;
