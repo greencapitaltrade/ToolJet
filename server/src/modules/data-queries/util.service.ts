@@ -34,6 +34,7 @@ import {
   dealerViewerActor,
   dealerViewerConfig,
   bindDealerReferral,
+  runDealerSavedStep,
 } from './dealer-viewer';
 import { ApplicantSessions } from '../applicant-session/store';
 import { RedisService } from '@modules/redis/service';
@@ -156,6 +157,7 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
       }
       // The native parser resolves options in place. Preserve the saved route before applying request parameters.
       const savedRestOptions = { ...dataQuery.options };
+      let nativeDealerViewer = false;
       let { sourceOptions, parsedQueryOptions, service } = await this.fetchServiceAndParsedParams(
         dataSource,
         dataQuery,
@@ -228,6 +230,7 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
         if (viewerActor) {
           try {
             parsedQueryOptions = bindDealerReferral(savedRestOptions, parsedQueryOptions, viewerActor, sourceOptions);
+            nativeDealerViewer = true;
           } catch {
             throw new QueryError('Invalid dealer intake body.', '', { status: 400 });
           }
@@ -303,24 +306,35 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
         queryStatus.setStart();
 
         const promises = [];
-        const queryPromise = service.run(
-          sourceOptions,
-          parsedQueryOptions,
-          `${dataSource.id}-${dataSourceOptions.environmentId}`,
-          dataSourceOptions.updatedAt,
-          {
-            ...(trustedRestOrigin && { trustedRestOrigin }),
-            user: { id: user?.id },
-            app: {
-              id: appToUse?.id,
-              isPublic: effectiveIsPublic,
-              ...(dataSource.kind === 'tooljetdb' && {
-                organization_id: appToUse.organizationId,
-                environment_id: dataSourceOptions.environmentId,
-              }),
-            },
-          }
-        );
+        const runQuery = (options: typeof parsedQueryOptions) => {
+          abortCtrl.throwIfAborted();
+          return service.run(
+            sourceOptions,
+            options,
+            `${dataSource.id}-${dataSourceOptions.environmentId}`,
+            dataSourceOptions.updatedAt,
+            {
+              ...(trustedRestOrigin && { trustedRestOrigin }),
+              user: { id: user?.id },
+              app: {
+                id: appToUse?.id,
+                isPublic: effectiveIsPublic,
+                ...(dataSource.kind === 'tooljetdb' && {
+                  organization_id: appToUse.organizationId,
+                  environment_id: dataSourceOptions.environmentId,
+                }),
+              },
+            }
+          );
+        };
+        const queryPromise = nativeDealerViewer
+          ? runDealerSavedStep(
+              savedRestOptions,
+              parsedQueryOptions,
+              runQuery,
+              () => new QueryError('Dealer onboarding step unavailable.', '', { status: 409 })
+            )
+          : runQuery(parsedQueryOptions);
         promises.push(queryPromise);
 
         if (abortCtrl.canAbort) {

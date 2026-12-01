@@ -42,6 +42,13 @@ export async function dealerViewerActor(raw: string, secret: string, binding: Bi
 type NativeOptions = { method?: string; url?: string; body_toggle?: unknown; body?: unknown; raw_body?: unknown; json_body?: unknown; url_params?: unknown; url_parameters?: unknown };
 const referralRoutes = new Set(['/v1/channel-partners/intakes/lookup', '/v1/channel-partners/intakes']);
 const forbiddenInput = new Set(['referraltoken', 'parentid', 'userid', 'organizationid', 'orgid', 'actor', 'actorid', 'emailverified', 'personid', 'token']);
+const dealerIntakePath = '/v1/channel-partners/intakes/';
+const savedDealerIntake = dealerIntakePath + '{{parameters.draftId}}/';
+const savedStepPaths = {
+  sign: savedDealerIntake + 'agreement/own-sign',
+  dossier: savedDealerIntake + 'referral-dossier',
+  completion: savedDealerIntake + 'referral-completion',
+};
 
 /** Apply only to the fixed saved native intake operations, after template resolution. */
 export function bindDealerReferral<T extends NativeOptions>(saved: NativeOptions, parsed: T, actor: { referral: string; userId: string; email: string; personToken?: string; participantClaim?: boolean }, source: NativeOptions = {}): T {
@@ -69,9 +76,9 @@ export function bindDealerReferral<T extends NativeOptions>(saved: NativeOptions
   const ownerKyc = saved.method === 'post' && /^\/v1\/channel-partners\/intakes\/\{\{parameters\.draftId\}\}\/people\/\{\{parameters\.personId\}\}\/kyc\/(start|sync|selfie)$/.test(saved.url ?? '');
   const ownerPacket = ownerKyc && saved.raw_body === '{{parameters.requestBody}}';
   const directorKyc = ownerKyc && saved.raw_body === '{"input":{}}' && !saved.url?.endsWith('/selfie');
-  const sign = saved.method === 'post' && saved.url === '/v1/channel-partners/intakes/{{parameters.draftId}}/agreement/own-sign';
-  const dossier = saved.method === 'post' && saved.url === '/v1/channel-partners/intakes/{{parameters.draftId}}/referral-dossier';
-  const completion = saved.method === 'post' && saved.url === '/v1/channel-partners/intakes/{{parameters.draftId}}/referral-completion';
+  const sign = saved.method === 'post' && saved.url === savedStepPaths.sign;
+  const dossier = saved.method === 'post' && saved.url === savedStepPaths.dossier;
+  const completion = saved.method === 'post' && saved.url === savedStepPaths.completion;
   const participantRoutes = new Set([
     'get /v1/channel-partners/person-consents/{{parameters.consentId}}',
     'post /v1/channel-partners/intakes/{{parameters.draftId}}/people/{{parameters.personId}}/kyc/start',
@@ -182,6 +189,89 @@ export function bindDealerReferral<T extends NativeOptions>(saved: NativeOptions
     return { ...parsed, raw_body: JSON.stringify({ input: { dossier: { details, people: [person] }, referral_token: actor.referral } }) };
   }
   return { ...parsed, raw_body: JSON.stringify({ input: { ...input, referral_token: actor.referral } }) };
+}
+
+const dossierSteps = {
+  STATUS: ['details', 'dossier_status'],
+  SAVE_HISTORY: ['documents', 'save_history'],
+  SAVE_OWN_DIN: ['documents', 'save_own_din'],
+  SAVE_EXECUTION: ['agreement', 'save_execution'],
+} as const;
+const completionSteps = {
+  STATUS: ['agreement', 'progress'],
+  PREPARE: ['agreement', 'progress'],
+  VERIFY_BANK: ['agreement', 'verify_bank'],
+  FREEZE: ['agreement', 'freeze'],
+  REFRESH: ['agreement', 'refresh'],
+  SUBMIT: ['review', 'submit'],
+} as const;
+type DealerQueryResult = { status: string; data?: unknown };
+type DealerStepNode = { type: string; id: string };
+
+/** Called after validating the saved query path and binding the authenticated actor. */
+export async function runDealerSavedStep<T extends NativeOptions, R extends DealerQueryResult>(
+  saved: NativeOptions,
+  query: T,
+  run: (options: T) => Promise<R>,
+  unavailable = () => new Error('Dealer onboarding step unavailable')
+): Promise<R> {
+  const operationPath = Object.values(savedStepPaths).find(path => path === saved.url);
+  if (saved.method !== 'post' || !operationPath) return run(query);
+  const suffix = operationPath.slice(savedDealerIntake.length);
+  const path = query.url ?? '';
+  const draftId = path.slice(dealerIntakePath.length).split('/')[0];
+  const draftPath = dealerIntakePath + draftId;
+  if (path !== draftPath + '/' + suffix ||
+    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(draftId))
+    throw unavailable();
+
+  const { action, ...input } = JSON.parse(query.raw_body as string).input;
+  const execute = (type: string, kind: string, data: Record<string, unknown>) =>
+    run({
+      ...query,
+      url: draftPath + '/steps/execute',
+      url_params: [],
+      raw_body: JSON.stringify({ type: type.toUpperCase(), kind, data }),
+    });
+  if (operationPath === savedStepPaths.sign)
+    return execute('agreement', 'DIGIO', { ...input, operation: 'sign' });
+
+  const dossier = operationPath === savedStepPaths.dossier;
+  const actions: Readonly<Record<string, readonly [string, string]>> = dossier ? dossierSteps : completionSteps;
+  if (!Object.prototype.hasOwnProperty.call(actions, action)) throw unavailable();
+  const [type, operation] = actions[action];
+  const view = await run({
+    ...query, method: 'get', url: draftPath, url_params: [],
+    body_toggle: false, raw_body: undefined, body: [],
+  });
+  const draft = view.data as { draft_id: string; step_nodes: DealerStepNode[] } | null;
+  if (view.status !== 'ok' || draft?.draft_id !== draftId || !Array.isArray(draft.step_nodes))
+    throw unavailable();
+  const nodeFor = (stepType: string) => {
+    const matches = draft.step_nodes.filter(node => node?.type === stepType);
+    const nodeId = matches[0]?.id;
+    return matches.length === 1 && typeof nodeId === 'string' &&
+      /^[a-z][a-z0-9_]{0,63}$/.test(nodeId) && !['constructor', 'prototype'].includes(nodeId) ? nodeId : undefined;
+  };
+  const nodeId = nodeFor(type);
+  if (!nodeId) throw unavailable();
+
+  let result = await execute(type, 'REFERRAL', operation === 'progress'
+    ? { nodeId, operation, referral_token: input.referral_token }
+    : { ...input, nodeId, operation });
+
+  if (!dossier && action === 'PREPARE') {
+    const progress = result.data as { stage?: string; version?: number; nodeId?: string } | null;
+    const nextType = ['details', 'documents'].find(candidate => progress?.nodeId && nodeFor(candidate) === progress.nodeId);
+    if (result.status !== 'ok' || progress?.stage !== 'evidence_ready' || progress.version !== input.version || !nextType)
+      throw unavailable();
+    result = await execute(nextType, 'REFERRAL', { ...input, nodeId: progress.nodeId, operation: 'prepare' });
+  }
+  if (dossier || result.status !== 'ok' || !result.data || typeof result.data !== 'object')
+    return result;
+  const data = { ...(result.data as Record<string, unknown>) };
+  delete data.nodeId;
+  return { ...result, data };
 }
 
 /** Strip caller-supplied identity for the public dealer source, including legacy phone headers. */

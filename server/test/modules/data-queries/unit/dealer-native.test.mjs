@@ -1,11 +1,104 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { dealerViewerActor, bindDealerReferral, dealerViewerHeaders } from '../../../../src/modules/data-queries/dealer-viewer.ts';
+import { dealerViewerActor, bindDealerReferral, dealerViewerHeaders, runDealerSavedStep } from '../../../../src/modules/data-queries/dealer-viewer.ts';
 
 const referral = `${'a'.repeat(50)}`;
 const actor = { userId: '42', organizationId: '18', referral, email: 'owner@example.com' };
 const base = { method: 'post', url: '/v1/channel-partners/intakes/lookup', body_toggle: true, body: [], raw_body: JSON.stringify({ input: { pan: 'ABCDE1234F' } }) };
+const draftId = '10000000-0000-4000-8000-000000000001';
+const draftPath = '/v1/channel-partners/intakes/' + draftId;
+const pinned = { draft_id: draftId, step_nodes: [
+  { type: 'details', id: 'business_identity' },
+  { type: 'documents', id: 'dealer_evidence' },
+  { type: 'agreement', id: 'dealer_contract' },
+  { type: 'review', id: 'dealer_review' },
+] };
+const savedStep = (suffix, input, who = actor) => {
+  const saved = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/' + suffix };
+  const parsed = { ...saved, url: draftPath + '/' + suffix, raw_body: JSON.stringify({ input }) };
+  return [saved, bindDealerReferral(saved, parsed, who)];
+};
+
+test('native dossier and completion queries use Destiny’s pinned step IDs and keep the saved response shape', async () => {
+  for (const [suffix, input, type, operation, nodeId] of [
+    ['referral-dossier', { action: 'STATUS' }, 'DETAILS', 'dossier_status', 'business_identity'],
+    ['referral-dossier', { action: 'SAVE_OWN_DIN', version: 3, fields: { din: '12345678' } }, 'DOCUMENTS', 'save_own_din', 'dealer_evidence'],
+    ['referral-completion', { action: 'STATUS' }, 'AGREEMENT', 'progress', 'dealer_contract'],
+    ['referral-completion', { action: 'VERIFY_BANK', version: 3 }, 'AGREEMENT', 'verify_bank', 'dealer_contract'],
+    ['referral-completion', { action: 'FREEZE', version: 3 }, 'AGREEMENT', 'freeze', 'dealer_contract'],
+    ['referral-completion', { action: 'REFRESH', version: 3 }, 'AGREEMENT', 'refresh', 'dealer_contract'],
+    ['referral-completion', { action: 'SUBMIT', version: 3 }, 'REVIEW', 'submit', 'dealer_review'],
+  ]) {
+    const calls = [];
+    const result = await runDealerSavedStep(...savedStep(suffix, input), async query => {
+      calls.push(query);
+      return { status: 'ok', data: query.method === 'get' ? pinned : { version: 4, ...(suffix === 'referral-completion' && { nodeId }) } };
+    });
+    assert.deepEqual(calls.map(({ method, url }) => [method, url]), [
+      ['get', draftPath], ['post', draftPath + '/steps/execute'],
+    ]);
+    assert.equal(calls[0].raw_body, undefined);
+    const { action, ...fields } = input;
+    assert.deepEqual(JSON.parse(calls[1].raw_body), {
+      type, kind: 'REFERRAL', data: { nodeId, operation, ...fields, referral_token: referral },
+    });
+    assert.deepEqual(result, { status: 'ok', data: { version: 4 } });
+  }
+});
+
+test('native PREPARE applies only the current preparation step returned by Destiny', async () => {
+  const saved = savedStep('referral-completion', { action: 'PREPARE', version: 3 });
+  for (const [version, nodeId, success] of [[3, 'dealer_evidence', true], [4, 'dealer_evidence', false], [3, 'another_node', false]]) {
+    const writes = [];
+    const run = () => runDealerSavedStep(...saved, async query => {
+      if (query.method === 'get') return { status: 'ok', data: pinned };
+      writes.push(JSON.parse(query.raw_body));
+      return { status: 'ok', data: { stage: 'evidence_ready', actions: ['PREPARE'], version, nodeId } };
+    });
+    if (!success) {
+      await assert.rejects(run);
+      assert.equal(writes.length, 1);
+      continue;
+    }
+    await run();
+    assert.equal(writes[0].data.operation, 'progress');
+    assert.deepEqual(writes[1], {
+      type: 'DOCUMENTS', kind: 'REFERRAL',
+      data: { nodeId, operation: 'prepare', version: 3, referral_token: referral },
+    });
+  }
+});
+
+test('native participant signing resolves the agreement inside Destiny without reading the dossier', async () => {
+  const participant = { ...actor, personToken: 'p'.repeat(48), participantClaim: false };
+  const calls = [];
+  const signed = { status: 'ok', data: { status: 'requested', url: 'https://sign.example.test/' } };
+  assert.equal(await runDealerSavedStep(...savedStep('agreement/own-sign', { version: 3 }, participant), async query => {
+    calls.push(query);
+    return signed;
+  }), signed);
+  assert.deepEqual(calls.map(({ method, url }) => [method, url]), [['post', draftPath + '/steps/execute']]);
+  assert.deepEqual(JSON.parse(calls[0].raw_body), {
+    type: 'AGREEMENT', kind: 'DIGIO', data: { operation: 'sign', version: 3, referral_token: referral },
+  });
+});
+
+test('a missing, foreign, or ambiguous draft projection prevents native step execution', async () => {
+  const saved = savedStep('referral-dossier', { action: 'STATUS' });
+  for (const data of [
+    { draft_id: draftId },
+    { ...pinned, draft_id: '10000000-0000-4000-8000-000000000002' },
+    { ...pinned, step_nodes: [...pinned.step_nodes, { type: 'details', id: 'duplicate' }] },
+  ]) {
+    const calls = [];
+    await assert.rejects(() => runDealerSavedStep(...saved, async query => {
+      calls.push(query.method);
+      return { status: 'ok', data };
+    }));
+    assert.deepEqual(calls, ['get']);
+  }
+});
 test('binds the server referral to native lookup', () => {
   const result = bindDealerReferral(base, base, actor);
   assert.deepEqual(JSON.parse(result.raw_body), { input: { pan: 'ABCDE1234F', referral_token: referral } });
