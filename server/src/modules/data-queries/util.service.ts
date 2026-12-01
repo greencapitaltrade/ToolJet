@@ -161,6 +161,7 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
       let ownerKycStepsEnabled = false;
       let financialReferral: string | undefined;
       let evidenceReferral: string | undefined;
+      let nomineeStepsEnabled = false;
       let { sourceOptions, parsedQueryOptions, service } = await this.fetchServiceAndParsedParams(
         dataSource,
         dataQuery,
@@ -235,6 +236,7 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
             parsedQueryOptions = bindDealerReferral(savedRestOptions, parsedQueryOptions, viewerActor, sourceOptions);
             nativeDealerViewer = true;
             ownerKycStepsEnabled = dealerConfig?.ownerKycStepsEnabled === true;
+            nomineeStepsEnabled = dealerConfig?.nomineeStepsEnabled === true && !viewerActor.personToken;
             if (dealerConfig?.financialAaStepsEnabled === true && !viewerActor.personToken) {
               financialReferral = viewerActor.referral;
             }
@@ -343,7 +345,7 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
               parsedQueryOptions,
               runQuery,
               () => new QueryError('Dealer onboarding step unavailable.', '', { status: 409 }),
-              { ownerKycStepsEnabled, financialReferral, evidenceReferral, evidenceSourceBody: sourceOptions.body }
+              { ownerKycStepsEnabled, financialReferral, evidenceReferral, evidenceSourceBody: sourceOptions.body, nomineeStepsEnabled }
             )
           : runQuery(parsedQueryOptions);
         promises.push(queryPromise);

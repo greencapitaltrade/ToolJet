@@ -492,3 +492,28 @@ test('binds protected multipart capture and fee requests to the pinned documents
   }, undefined, { evidenceReferral: referral, evidenceSourceBody: source.body });
   assert.deepEqual(sourceModes, [undefined, true]);
 });
+test('nominee issuance uses the held owner referral and the pinned documents step', async () => {
+  const saved = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/person-consent-handoffs', raw_body: '{"input":{"slot_id":"person2"}}' };
+  const query = bindDealerReferral(saved, { ...saved, url: draftPath + '/person-consent-handoffs' }, actor);
+  const calls = [];
+  const run = async (options) => {
+    calls.push(options);
+    if (options.method === 'get') return { status: 'ok', data: { ...pinned, version: 3, nominee_step: true } };
+    return { status: 'ok' };
+  };
+  await runDealerSavedStep(saved, query, run, undefined, { nomineeStepsEnabled: true });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].url, draftPath + '/steps/execute');
+  assert.deepEqual(JSON.parse(calls[1].raw_body), { type: 'DOCUMENTS', kind: 'CONSENT', data: { nodeId: 'dealer_evidence', operation: 'issue_nominee', version: 3, slot_id: 'person2', referral_token: referral } });
+  calls.length = 0;
+  await runDealerSavedStep(saved, query, run);
+  assert.deepEqual(calls, [query]);
+  calls.length = 0;
+  await runDealerSavedStep(saved, query, async options => {
+    calls.push(options);
+    return { status: 'ok', data: { ...pinned, version: 3 } };
+  }, undefined, { nomineeStepsEnabled: true });
+  assert.equal(calls[1], query);
+  const browser = { ...saved, url: draftPath + '/steps/execute', raw_body: '{"type":"DOCUMENTS","kind":"CONSENT","data":{}}' };
+  assert.throws(() => bindDealerReferral(browser, browser, actor));
+});
