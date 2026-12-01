@@ -4,7 +4,7 @@ import type { ApplicantSessionScope } from '../applicant-session/store';
 export const DEALER_VIEWER_ENV = 'TOOLJET_DEALER_VIEWER';
 export const DEALER_VIEWER_COOKIE = '__Host-tj-dealer-viewer';
 type Binding = { sourceId: string; appId: string; appVersionId: string; currentVersionId: string; queryId: string; isPublic: boolean; origin?: string; site?: string; cookie?: string };
-type Config = ApplicantSessionScope & { sourceId: string; appId: string; queryIds: string[]; participantClaimQueryId?: string; referralOrganizationId?: string; financialAaStepsEnabled?: boolean; captureFeeStepsEnabled?: boolean };
+type Config = ApplicantSessionScope & { sourceId: string; appId: string; queryIds: string[]; participantClaimQueryId?: string; referralOrganizationId?: string };
 type Actor = { userId?: unknown; organizationId?: unknown; email?: unknown; emailVerified?: unknown; referral?: unknown; personToken?: unknown };
 
 export function dealerViewerConfig(raw?: string, secret?: string): Config | null {
@@ -16,19 +16,15 @@ export function dealerViewerConfig(raw?: string, secret?: string): Config | null
       typeof value.organizationId !== 'string' || !/^[1-9][0-9]{0,18}$/.test(value.organizationId) || typeof value.sourceId !== 'string' || !value.sourceId || typeof value.appId !== 'string' || !value.appId ||
       !Array.isArray(value.queryIds) || !value.queryIds.length || !value.queryIds.every((id: unknown) => typeof id === 'string' && id)) throw new Error();
     if (value.participantClaimQueryId !== undefined && (typeof value.participantClaimQueryId !== 'string' || !value.queryIds.includes(value.participantClaimQueryId))) throw new Error();
-    const { referralOrganizationId, financialAaStepsEnabled, captureFeeStepsEnabled } = value;
+    const { referralOrganizationId } = value;
     if (referralOrganizationId !== undefined && (typeof referralOrganizationId !== 'string' || !/^[1-9][0-9]{0,18}$/.test(referralOrganizationId) ||
       (referralOrganizationId.length === 19 && referralOrganizationId > '9223372036854775807'))) throw new Error();
-    if (financialAaStepsEnabled !== undefined && typeof financialAaStepsEnabled !== 'boolean') throw new Error();
-    if (captureFeeStepsEnabled !== undefined && typeof captureFeeStepsEnabled !== 'boolean') throw new Error();
     const sessionScope = referralOrganizationId && referralOrganizationId !== value.organizationId
       ? 'tooljet-dealer-viewer-referral-session-v1\0' + JSON.stringify([value.sourceId, referralOrganizationId])
       : 'tooljet-dealer-viewer-session-v1\0' + value.sourceId;
     const lspSecret = createHmac('sha256', secret).update(sessionScope).digest('hex');
     return { origin: value.origin, organizationId: value.organizationId, lspSecret, sourceId: value.sourceId, appId: value.appId, queryIds: value.queryIds, participantClaimQueryId: value.participantClaimQueryId,
-      ...(referralOrganizationId && { referralOrganizationId }),
-      ...(financialAaStepsEnabled && { financialAaStepsEnabled }),
-      ...(captureFeeStepsEnabled && { captureFeeStepsEnabled }) };
+      ...(referralOrganizationId && { referralOrganizationId }) };
   } catch { throw new Error('Invalid dealer viewer configuration'); }
 }
 
@@ -408,7 +404,7 @@ async function runDealerFinancialStep<T extends NativeOptions, R extends DealerQ
   });
   const draft = view.data as DealerDraft | null;
   if (view.status !== 'ok' || draft?.draft_id !== plan.draftId) throw unavailable();
-  if (draft.financial_aa_step !== true) return run(query);
+  if (draft.financial_aa_step !== true) throw unavailable();
   const nodeId = dealerNode(draft, 'documents');
   if (!nodeId || !Number.isSafeInteger(draft.version) || (draft.version as number) < 1) throw unavailable();
   return run(jsonStepOptions(query, draftPath + '/steps/execute', { type: 'DOCUMENTS', kind: 'AA', data: {
@@ -456,7 +452,7 @@ async function runDealerEvidenceStep<T extends NativeOptions, R extends DealerQu
   });
   const draft = view.data as DealerDraft | null;
   if (view.status !== 'ok' || draft?.draft_id !== plan.draftId) throw unavailable();
-  if (draft.capture_fee_step !== true) return run(query);
+  if (draft.capture_fee_step !== true) throw unavailable();
   const nodeId = dealerNode(draft, 'documents');
   if (!nodeId || !Number.isSafeInteger(draft.version) || (draft.version as number) < 1) throw unavailable();
   const destination = { ...query, method: 'post', url: draftPath + '/steps/execute', url_params: [], url_parameters: [], json_body: undefined };
@@ -499,13 +495,15 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
   }
   if (saved.method === 'post' && saved.url === savedNomineeIssue)
     return runDealerNomineeIssue(query, run, unavailable);
-  if (evidenceReferral) {
-    const plan = evidenceStepPlan(saved, query, evidenceSourceBody, unavailable);
-    if (plan) return runDealerEvidenceStep(plan, query, run, evidenceReferral, unavailable);
+  const evidence = evidenceStepPlan(saved, query, evidenceSourceBody, unavailable);
+  if (evidence) {
+    if (!evidenceReferral) throw unavailable();
+    return runDealerEvidenceStep(evidence, query, run, evidenceReferral, unavailable);
   }
-  if (financialReferral) {
-    const plan = financialStepPlan(saved, query, unavailable);
-    if (plan) return runDealerFinancialStep(plan, query, run, financialReferral, unavailable);
+  const financial = financialStepPlan(saved, query, unavailable);
+  if (financial) {
+    if (!financialReferral) throw unavailable();
+    return runDealerFinancialStep(financial, query, run, financialReferral, unavailable);
   }
   const operationPath = Object.values(savedStepPaths).find(path => path === saved.url);
   const kycOperation = saved.raw_body === '{{parameters.requestBody}}' && saved.url?.startsWith(savedOwnerKycPrefix)
@@ -583,7 +581,7 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
   return { ...result, data };
 }
 
-/** Strip caller-supplied identity for the public dealer source, including legacy phone headers. */
+/** Strip caller-supplied identity for the public dealer source. */
 export function dealerViewerHeaders(headers: [string, unknown][] = []): [string, unknown][] {
   if (!Array.isArray(headers)) return [];
   return headers.filter((row) => {

@@ -96,7 +96,6 @@ import { MigrationGateMiddleware } from './middlewares/migration-gate.middleware
 import { WorkspaceContextModule } from '@modules/workspace-context/module';
 import { NotificationsModule } from '@modules/notifications/module';
 import { BorrowerOnboardingController } from '@modules/borrower-onboarding/controller';
-import { DealerOnboardingController } from '@modules/dealer-onboarding/controller';
 import { DealerViewerController } from '@modules/dealer-onboarding/viewer-controller';
 
 export class AppModule implements OnModuleInit, NestModule {
@@ -254,7 +253,7 @@ export class AppModule implements OnModuleInit, NestModule {
     return {
       module: AppModule,
       imports: [DiscoveryModule, ...modules, ...imports],
-      controllers: [AppController, MigrationRunsController, BorrowerOnboardingController, DealerOnboardingController, DealerViewerController],
+      controllers: [AppController, MigrationRunsController, BorrowerOnboardingController, DealerViewerController],
       providers: [
         /* Bound here rather than in main.ts so enforcement is part of the module graph: any
            consumer that builds this module gets it, including the e2e harness, which never runs

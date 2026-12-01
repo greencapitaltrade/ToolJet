@@ -237,11 +237,8 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
             nativeDealerViewer = true;
             if (viewerActor.personToken) {
               nomineeSession = { token: viewerActor.personToken, referral: viewerActor.referral };
-            }
-            if (dealerConfig?.financialAaStepsEnabled === true && !viewerActor.personToken) {
+            } else {
               financialReferral = viewerActor.referral;
-            }
-            if (dealerConfig?.captureFeeStepsEnabled === true && !viewerActor.personToken) {
               evidenceReferral = viewerActor.referral;
             }
           } catch {

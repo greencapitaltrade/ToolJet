@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { dealerViewerActor, dealerViewerConfig, bindDealerReferral, dealerViewerHeaders, runDealerSavedStep, withoutContentType } from '../../../../src/modules/data-queries/dealer-viewer.ts';
+import { dealerViewerActor, bindDealerReferral, dealerViewerHeaders, runDealerSavedStep, withoutContentType } from '../../../../src/modules/data-queries/dealer-viewer.ts';
 
 const referral = `${'a'.repeat(50)}`;
 const formHeaders = [['Content-Type', 'application/x-www-form-urlencoded'], ['X-GCT-Org-Id', '18']];
@@ -374,15 +374,13 @@ test('routes the saved bank and GST requests through the pinned documents step',
     assert.deepEqual(JSON.parse(calls[1].raw_body), { type: 'DOCUMENTS', kind: 'AA', data: { ...input, referral_token: referral, nodeId: 'dealer_evidence', operation } });
 
     calls.length = 0;
-    await runDealerSavedStep(saved, query, run);
-    assert.deepEqual(calls, [query]);
-    calls.length = 0;
-    await runDealerSavedStep(saved, query, async (options) => {
+    await assert.rejects(runDealerSavedStep(saved, query, run));
+    assert.equal(calls.length, 0);
+    await assert.rejects(runDealerSavedStep(saved, query, async (options) => {
       calls.push(options);
       return { status: 'ok', data: { ...pinned, version: 3 } };
-    }, undefined, { financialReferral: referral });
-    assert.equal(calls.length, 2);
-    assert.equal(calls[1], query);
+    }, undefined, { financialReferral: referral }));
+    assert.equal(calls.length, 1);
 
     calls.length = 0;
     await assert.rejects(runDealerSavedStep(saved, query, async (options) => {
@@ -393,16 +391,7 @@ test('routes the saved bank and GST requests through the pinned documents step',
   }
 });
 
-test('financial step rollout is opt-in administrator configuration', () => {
-  const config = { origin: 'https://dealer.example', organizationId: '18', sourceId: 'source', appId: 'app', queryIds: ['query'] };
-  const parse = (options = {}) => dealerViewerConfig(JSON.stringify({ ...config, ...options }), 's'.repeat(32));
-  assert.equal(parse().financialAaStepsEnabled, undefined);
-  assert.equal(parse({ financialAaStepsEnabled: false }).financialAaStepsEnabled, undefined);
-  assert.equal(parse({ financialAaStepsEnabled: true }).financialAaStepsEnabled, true);
-  assert.throws(() => parse({ financialAaStepsEnabled: 'true' }), /Invalid dealer viewer configuration/);
-});
-
-test('rejects caller AA packets on the generic execute query before either rollout mode', async () => {
+test('rejects caller AA packets on the generic execute query before execution', async () => {
   const saved = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/steps/execute' };
   const packet = { type: 'DOCUMENTS', kind: 'AA', data: { version: 3, operation: 'start' } };
   const parsed = { ...saved, url: draftPath + '/steps/execute', body: [], raw_body: undefined };
@@ -429,7 +418,7 @@ test('binds protected multipart capture and fee requests to the pinned documents
     [savedFee, { ...savedFee, url: draftPath + '/fee/checkout' }, 'checkout'],
     [{ ...savedFee, url: savedFee.url.replace('checkout', 'refresh') }, { ...savedFee, url: draftPath + '/fee/refresh' }, 'refresh'],
   ]) {
-    const legacy = bindDealerReferral(saved, parsed, actor);
+    const query = bindDealerReferral(saved, parsed, actor);
     const calls = [];
     const headers = [];
     const run = async (options, _omitSourceBody, useQueryContentType) => {
@@ -438,7 +427,7 @@ test('binds protected multipart capture and fee requests to the pinned documents
       if (options.url === draftPath) return { status: 'ok', data: { ...pinned, version: 3, capture_fee_step: true } };
       return { status: 'ok', data: { operation } };
     };
-    await runDealerSavedStep(saved, legacy, run, undefined, { evidenceReferral: referral });
+    await runDealerSavedStep(saved, query, run, undefined, { evidenceReferral: referral });
     assert.deepEqual(calls.map(({ method, url }) => [method, url]), [['get', draftPath], ['post', draftPath + '/steps/execute']]);
     if (operation === 'upload') {
       const body = Object.fromEntries(calls[1].body);
@@ -450,16 +439,13 @@ test('binds protected multipart capture and fee requests to the pinned documents
       assert.deepEqual(JSON.parse(calls[1].raw_body), { type: 'DOCUMENTS', kind: 'FEE', data: { nodeId: 'dealer_evidence', version: 3, operation, referral_token: referral } });
     }
     calls.length = 0;
-    await runDealerSavedStep(saved, legacy, run);
-    assert.deepEqual(calls, [legacy]);
-
-    calls.length = 0;
-    await runDealerSavedStep(saved, legacy, async options => {
+    await assert.rejects(runDealerSavedStep(saved, query, run));
+    assert.equal(calls.length, 0);
+    await assert.rejects(runDealerSavedStep(saved, query, async options => {
       calls.push(options);
       return { status: 'ok', data: { ...pinned, version: 3 } };
-    }, undefined, { evidenceReferral: referral });
-    assert.equal(calls.length, 2);
-    assert.equal(calls[1], legacy);
+    }, undefined, { evidenceReferral: referral }));
+    assert.equal(calls.length, 1);
   }
   assert.throws(() => bindDealerReferral(savedCapture, { ...parsedCapture, body: parsedCapture.body.map(row => row[0] === 'data' ? ['data', JSON.stringify({ ...captureInput, referral_token: 'caller-value' })] : row) }, actor));
   assert.throws(() => bindDealerReferral(savedCapture, { ...parsedCapture, body_toggle: true, raw_body: JSON.stringify({ type: 'DOCUMENTS', kind: 'FEE', data: {} }) }, actor));
