@@ -414,7 +414,10 @@ test('rejects caller AA packets on the generic execute query before either rollo
   for (const transport of [
     { raw_body: JSON.stringify(packet) },
     { json_body: packet },
+    { raw_body: [] },
+    { json_body: [] },
     { body_toggle: false, body: [['type', 'DOCUMENTS'], ['kind', 'AA'], ['data', JSON.stringify(packet.data)]] },
+    { body_toggle: false, body: [[{}, 'FILE']] },
   ]) {
     assert.throws(() => bindDealerReferral(saved, { ...parsed, ...transport }, actor), /Invalid dealer financial step/);
   }

@@ -69,17 +69,20 @@ const savedStepPaths = {
 function checkBrowserStep(options: NativeOptions, source: NativeOptions) {
   if (options.method !== 'post' || !/^\/v1\/channel-partners\/intakes\/[^/]+\/steps\/execute$/i.test(options.url ?? '')) return;
   const invalid = () => new Error('Invalid dealer financial step');
-  const bodies = options.body_toggle ? [options.raw_body || options.json_body] : [options.body, source.body];
-  for (const body of bodies) {
-    if (body === undefined || body === null || body === '') continue;
-    let payload = body;
-    if (typeof body === 'string') {
-      try { payload = JSON.parse(body); } catch { throw invalid(); }
+  if (options.body_toggle) {
+    let payload = options.raw_body || options.json_body;
+    if (payload === undefined || payload === null || payload === '') return;
+    if (typeof payload === 'string') {
+      try { payload = JSON.parse(payload); } catch { throw invalid(); }
     }
-    if (!payload || typeof payload !== 'object') throw invalid();
-    if (Array.isArray(payload)) {
-      if (payload.some(row => Array.isArray(row) && row[0] === 'kind' && row[1] === 'AA')) throw invalid();
-    } else if ((payload as Record<string, unknown>).kind === 'AA') throw invalid();
+    if (!payload || typeof payload !== 'object' || Object.getPrototypeOf(payload) !== Object.prototype ||
+        (payload as Record<string, unknown>).kind === 'AA') throw invalid();
+    return;
+  }
+  for (const body of [options.body, source.body]) {
+    if (body === undefined || body === null) continue;
+    if (!Array.isArray(body) || body.some(row => !Array.isArray(row) || typeof row[0] !== 'string' ||
+        (row[0] === 'kind' && (typeof row[1] !== 'string' || row[1] === 'AA')))) throw invalid();
   }
 }
 
