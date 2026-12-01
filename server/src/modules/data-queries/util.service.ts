@@ -35,6 +35,7 @@ import {
   dealerViewerConfig,
   bindDealerReferral,
   runDealerSavedStep,
+  withoutContentType,
 } from './dealer-viewer';
 import { ApplicantSessions } from '../applicant-session/store';
 import { RedisService } from '@modules/redis/service';
@@ -322,10 +323,15 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
         queryStatus.setStart();
 
         const promises = [];
-        const runQuery = (options: typeof parsedQueryOptions, omitSourceBody = false) => {
+        const runQuery = (options: typeof parsedQueryOptions, omitSourceBody = false, useQueryContentType = false) => {
           abortCtrl.throwIfAborted();
+          const stepSourceOptions = omitSourceBody || useQueryContentType ? {
+            ...sourceOptions,
+            ...(omitSourceBody && { body: [] }),
+            ...(useQueryContentType && { headers: withoutContentType(sourceOptions.headers) }),
+          } : sourceOptions;
           return service.run(
-            omitSourceBody ? { ...sourceOptions, body: [] } : sourceOptions,
+            stepSourceOptions,
             options,
             `${dataSource.id}-${dataSourceOptions.environmentId}`,
             dataSourceOptions.updatedAt,

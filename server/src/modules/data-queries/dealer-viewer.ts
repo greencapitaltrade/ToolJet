@@ -270,7 +270,7 @@ const completionSteps = {
 } as const;
 type DealerQueryResult = { status: string; data?: unknown };
 type NomineeSession = { token: string; referral: string };
-type DealerStepRunner<T, R> = (options: T, omitSourceBody?: boolean) => Promise<R>;
+type DealerStepRunner<T, R> = (options: T, omitSourceBody?: boolean, useQueryContentType?: boolean) => Promise<R>;
 type DealerStepNode = { type: string; id: string };
 type DealerDraft = { draft_id: string; step_nodes?: DealerStepNode[]; version?: number; financial_aa_step?: boolean; capture_fee_step?: boolean; nominee_step?: boolean; owner_kyc_step?: boolean; owner_kyc?: { person_id: string } };
 
@@ -280,6 +280,10 @@ function dealerNode(draft: DealerDraft, stepType: string) {
   const nodeId = matches[0]?.id;
   if (matches.length === 1 && typeof nodeId === 'string' &&
       /^[a-z][a-z0-9_]{0,63}$/.test(nodeId) && !['constructor', 'prototype'].includes(nodeId)) return nodeId;
+}
+
+export function withoutContentType(headers: [string, unknown][] = []) {
+  return headers.filter(([key]) => key.trim().toLowerCase() !== 'content-type');
 }
 
 async function runDealerNomineeIssue<T extends NativeOptions, R extends DealerQueryResult>(
@@ -430,13 +434,12 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
     const path = query.url ?? '';
     const receipt_id = path.slice(nomineeReceiptPath.length);
     if (query.method !== 'get' || !path.startsWith(nomineeReceiptPath) || !uuid(receipt_id)) throw unavailable();
-    const headers = (query.headers ?? []).filter(([key]) => key.trim().toLowerCase() !== 'content-type');
     return run({
       ...query, method: 'post', url: savedNomineeClaim, url_params: [], url_parameters: [],
       body_toggle: true, body: [], json_body: undefined,
-      headers: [...headers, ['Content-Type', 'application/json']],
+      headers: [...withoutContentType(query.headers), ['Content-Type', 'application/json']],
       raw_body: JSON.stringify({ input: { receipt_id, token: nomineeSession.token, referral_token: nomineeSession.referral } }),
-    });
+    }, false, true);
   }
   if (nomineeStepsEnabled && saved.method === 'post' && saved.url === savedNomineeIssue)
     return runDealerNomineeIssue(query, run, unavailable);
