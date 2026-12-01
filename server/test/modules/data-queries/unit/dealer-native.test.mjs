@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { dealerViewerActor, bindDealerReferral, dealerViewerHeaders, runDealerSavedStep } from '../../../../src/modules/data-queries/dealer-viewer.ts';
+import { dealerViewerActor, dealerViewerConfig, bindDealerReferral, dealerViewerHeaders, runDealerSavedStep } from '../../../../src/modules/data-queries/dealer-viewer.ts';
 
 const referral = `${'a'.repeat(50)}`;
 const actor = { userId: '42', organizationId: '18', referral, email: 'owner@example.com' };
@@ -238,7 +238,8 @@ test('owner KYC uses the pinned shared step while an older Destiny reader keeps 
       return { status: 'ok', data: request.method === 'get' ? draft : { id: 'provider-request' } };
     };
     const supported = { ...pinned, owner_kyc_step: true, owner_kyc: { person_id: personId } };
-    assert.deepEqual(await runDealerSavedStep(saved, query, request => run(request, supported)), {
+    const enabled = { ownerKycStepsEnabled: true };
+    assert.deepEqual(await runDealerSavedStep(saved, query, request => run(request, supported), undefined, enabled), {
       status: 'ok', data: { id: 'provider-request' },
     });
     assert.deepEqual(calls.map(({ method, url }) => [method, url]), [
@@ -250,15 +251,28 @@ test('owner KYC uses the pinned shared step while an older Destiny reader keeps 
     });
 
     calls.length = 0;
-    await runDealerSavedStep(saved, query, request => run(request, { ...pinned, owner_kyc: supported.owner_kyc }));
+    await runDealerSavedStep(saved, query, request => run(request, { ...pinned, owner_kyc: supported.owner_kyc }), undefined, enabled);
     assert.equal(calls[1], query);
     calls.length = 0;
     await assert.rejects(runDealerSavedStep(saved, query, request =>
-      run(request, { ...supported, owner_kyc: { person_id: '1' } })));
+      run(request, { ...supported, owner_kyc: { person_id: '1' } }), undefined, enabled));
     assert.equal(calls.length, 1);
     await assert.rejects(runDealerSavedStep(saved, { ...query, url: query.url.replace('/kyc/' + operation, '/kyc/invalid') }, request =>
-      run(request, supported)));
+      run(request, supported), undefined, enabled));
+    calls.length = 0;
+    await runDealerSavedStep(saved, query, request => run(request, supported));
+    assert.deepEqual(calls, [query]);
   }
+});
+
+test('owner KYC step rollout is opt-in administrator configuration', () => {
+  const baseConfig = { origin: 'https://owner.example.test', organizationId: '18', appId: 'app', sourceId: 'destiny', queryIds: ['kyc'] };
+  const parse = (ownerKycStepsEnabled) =>
+    dealerViewerConfig(JSON.stringify({ ...baseConfig, ownerKycStepsEnabled }), 's'.repeat(32));
+  assert.equal(parse(undefined).ownerKycStepsEnabled, undefined);
+  assert.equal(parse(false).ownerKycStepsEnabled, undefined);
+  assert.equal(parse(true).ownerKycStepsEnabled, true);
+  assert.throws(() => parse('true'));
 });
 
 test('owner KYC injects held referral only into versioned owner packets', () => {

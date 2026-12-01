@@ -158,6 +158,7 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
       // The native parser resolves options in place. Preserve the saved route before applying request parameters.
       const savedRestOptions = { ...dataQuery.options };
       let nativeDealerViewer = false;
+      let ownerKycStepsEnabled = false;
       let { sourceOptions, parsedQueryOptions, service } = await this.fetchServiceAndParsedParams(
         dataSource,
         dataQuery,
@@ -231,6 +232,7 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
           try {
             parsedQueryOptions = bindDealerReferral(savedRestOptions, parsedQueryOptions, viewerActor, sourceOptions);
             nativeDealerViewer = true;
+            ownerKycStepsEnabled = dealerConfig?.ownerKycStepsEnabled === true;
           } catch {
             throw new QueryError('Invalid dealer intake body.', '', { status: 400 });
           }
@@ -332,7 +334,8 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
               savedRestOptions,
               parsedQueryOptions,
               runQuery,
-              () => new QueryError('Dealer onboarding step unavailable.', '', { status: 409 })
+              () => new QueryError('Dealer onboarding step unavailable.', '', { status: 409 }),
+              { ownerKycStepsEnabled }
             )
           : runQuery(parsedQueryOptions);
         promises.push(queryPromise);
