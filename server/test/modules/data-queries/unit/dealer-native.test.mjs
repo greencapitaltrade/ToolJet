@@ -406,3 +406,16 @@ test('financial step rollout is opt-in administrator configuration', () => {
   assert.equal(parse({ financialAaStepsEnabled: true }).financialAaStepsEnabled, true);
   assert.throws(() => parse({ financialAaStepsEnabled: 'true' }), /Invalid dealer viewer configuration/);
 });
+
+test('rejects caller AA packets on the generic execute query before either rollout mode', async () => {
+  const saved = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/steps/execute' };
+  const packet = { type: 'DOCUMENTS', kind: 'AA', data: { version: 3, operation: 'start' } };
+  const parsed = { ...saved, url: draftPath + '/steps/execute', body: [], raw_body: undefined };
+  for (const transport of [
+    { raw_body: JSON.stringify(packet) },
+    { json_body: packet },
+    { body_toggle: false, body: [['type', 'DOCUMENTS'], ['kind', 'AA'], ['data', JSON.stringify(packet.data)]] },
+  ]) {
+    assert.throws(() => bindDealerReferral(saved, { ...parsed, ...transport }, actor), /Invalid dealer financial step/);
+  }
+});

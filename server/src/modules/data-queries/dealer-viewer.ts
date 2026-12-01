@@ -66,8 +66,26 @@ const savedStepPaths = {
   completion: savedDealerIntake + 'referral-completion',
 };
 
+function checkBrowserStep(options: NativeOptions, source: NativeOptions) {
+  if (options.method !== 'post' || !/^\/v1\/channel-partners\/intakes\/[^/]+\/steps\/execute$/i.test(options.url ?? '')) return;
+  const invalid = () => new Error('Invalid dealer financial step');
+  const bodies = options.body_toggle ? [options.raw_body || options.json_body] : [options.body, source.body];
+  for (const body of bodies) {
+    if (body === undefined || body === null || body === '') continue;
+    let payload = body;
+    if (typeof body === 'string') {
+      try { payload = JSON.parse(body); } catch { throw invalid(); }
+    }
+    if (!payload || typeof payload !== 'object') throw invalid();
+    if (Array.isArray(payload)) {
+      if (payload.some(row => Array.isArray(row) && row[0] === 'kind' && row[1] === 'AA')) throw invalid();
+    } else if ((payload as Record<string, unknown>).kind === 'AA') throw invalid();
+  }
+}
+
 /** Apply only to the fixed saved native intake operations, after template resolution. */
 export function bindDealerReferral<T extends NativeOptions>(saved: NativeOptions, parsed: T, actor: { referral: string; userId: string; email: string; personToken?: string; participantClaim?: boolean }, source: NativeOptions = {}): T {
+  checkBrowserStep(parsed, source);
   const financialStart = saved.method === 'post' && saved.url === financialPath;
   const financialFollow = (saved.method === 'get' && /^\/v1\/channel-partners\/financial-data\/[^/]+$/.test(parsed.url ?? '')) ||
     (saved.method === 'post' && /^\/v1\/channel-partners\/financial-data\/[^/]+\/(sync|data)$/.test(parsed.url ?? ''));
@@ -249,6 +267,9 @@ function financialStepPlan(saved: NativeOptions, query: NativeOptions, unavailab
     return { draftId, operation: follow[2]?.slice(1) ?? 'get', input: { request_id: follow[1] } };
   }
   if (saved.method === 'post' && saved.url === savedDealerIntake + 'steps/execute' && saved.raw_body === '{{parameters.requestBody}}' &&
+      query.body_toggle === true && saved.body_toggle === true &&
+      Array.isArray(saved.body) && !saved.body.length && Array.isArray(query.body) && !query.body.length &&
+      query.json_body === undefined && saved.json_body === undefined &&
       path.startsWith(dealerIntakePath) && path.endsWith('/steps/execute') && typeof query.raw_body === 'string') {
     const packet = JSON.parse(query.raw_body);
     if (packet?.type !== 'DOCUMENTS' || packet.kind !== 'FILE' || packet.data?.operation !== 'attach_financial_data') return;
