@@ -687,10 +687,11 @@ test('saved claimant signing checks the prepared agreement and the viewer revisi
   }));
 });
 
-test('owner nominee invitation management resolves the pinned case scene and passes only scoped input', async () => {
+test('owner nominee invitation management resolves the pinned documents step and passes only scoped input', async () => {
   const id = '12345678-1234-4234-8234-123456789abc';
   for (const [input, operation] of [
     [{ action: 'STATUS' }, 'list_nominee_invitations'],
+    [{ action: 'STATUS', email: 'someone@example.test' }, 'list_nominee_invitations'],
     [{ action: 'REVOKE', id }, 'revoke_nominee'],
   ]) {
     const [saved, query] = savedStep('nominee_invitations', input);
@@ -705,12 +706,15 @@ test('owner nominee invitation management resolves the pinned case scene and pas
     assert.deepEqual(JSON.parse(calls[1].raw_body), {
       type: 'DOCUMENTS',
       kind: 'CONSENT',
-      data: { operation, nodeId: 'dealer_evidence', version: 3, referral_token: referral, ...(input.id && { id }) },
+      data: { operation, nodeId: 'dealer_evidence', version: 3, referral_token: referral, ...(input.id && { id }), ...(input.email && { email: input.email }) },
     });
   }
 
   for (const input of [
     { action: 'STATUS', id },
+    { action: 'STATUS', email: 'invalid' },
+    { action: 'STATUS', email: 'someone@example.test', id },
+    { action: 'REVOKE', id, email: 'someone@example.test' },
     { action: 'REVOKE' },
     { action: 'REVOKE', id: 'invalid' },
     { action: 'REVOKE', id, referral_token: 'browser-proof' },

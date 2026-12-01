@@ -284,7 +284,8 @@ export function bindDealerReferral<T extends NativeOptions>(saved: NativeOptions
     return bound();
   }
   if (operation === 'nominee_invitations') {
-    if (input.action === 'STATUS' ? Object.keys(input).length !== 1 :
+    const validEmail = typeof input.email === 'string' && input.email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email);
+    if (input.action === 'STATUS' ? Object.keys(input).length !== (validEmail ? 2 : 1) :
       input.action !== 'REVOKE' || Object.keys(input).length !== 2 || !uuid(input.id)) throw invalid();
     return bound();
   }
@@ -410,9 +411,9 @@ async function runDealerNomineeStep<T extends NativeOptions, R extends DealerQue
   if (draft.nominee_step !== true) throw unavailable();
   const nodeId = dealerNode(draft, 'documents');
   if (!nodeId || !Number.isSafeInteger(draft.version) || (draft.version as number) < 1) throw unavailable();
-  const { action, id, slot_id, referral_token } = JSON.parse(query.raw_body as string).input;
+  const { action, email, id, slot_id, referral_token } = JSON.parse(query.raw_body as string).input;
   const step = savedOperation === 'issue_nominee' ? { operation: 'issue_nominee', slot_id } :
-    action === 'STATUS' ? { operation: 'list_nominee_invitations' } : { operation: 'revoke_nominee', id };
+    action === 'STATUS' ? { operation: 'list_nominee_invitations', ...(email && { email }) } : { operation: 'revoke_nominee', id };
   return run(jsonStepOptions(query, draftPath + '/steps/execute', { type: 'DOCUMENTS', kind: 'CONSENT', data: {
     nodeId, version: draft.version, referral_token, ...step,
   } }), false, true);
