@@ -51,6 +51,8 @@ const referralRoutes = new Set(['/v1/channel-partners/intakes/lookup', '/v1/chan
 const forbiddenInput = new Set(['referraltoken', 'parentid', 'userid', 'organizationid', 'orgid', 'actor', 'actorid', 'emailverified', 'personid', 'token']);
 const dealerIntakePath = '/v1/channel-partners/intakes/';
 const savedDealerIntake = dealerIntakePath + '{{parameters.draftId}}/';
+const savedOwnerKycPrefix = savedDealerIntake + 'people/{{parameters.personId}}/kyc/';
+const ownerKycOperations = new Set(['start', 'sync', 'selfie']);
 const savedStepPaths = {
   sign: savedDealerIntake + 'agreement/own-sign',
   dossier: savedDealerIntake + 'referral-dossier',
@@ -80,7 +82,8 @@ export function bindDealerReferral<T extends NativeOptions>(saved: NativeOptions
   const claim = saved.method === 'post' && saved.url === '/v1/channel-partners/named-person-consent-handoffs/claim';
   const issue = saved.method === 'post' && saved.url === '/v1/channel-partners/intakes/{{parameters.draftId}}/person-consent-handoffs';
   const selfie = saved.method === 'post' && saved.url === '/v1/channel-partners/person-consents/{{parameters.consentId}}/selfie';
-  const ownerKyc = saved.method === 'post' && /^\/v1\/channel-partners\/intakes\/\{\{parameters\.draftId\}\}\/people\/\{\{parameters\.personId\}\}\/kyc\/(start|sync|selfie)$/.test(saved.url ?? '');
+  const ownerKyc = saved.method === 'post' && saved.url?.startsWith(savedOwnerKycPrefix) &&
+    ownerKycOperations.has(saved.url.slice(savedOwnerKycPrefix.length));
   const ownerPacket = ownerKyc && saved.raw_body === '{{parameters.requestBody}}';
   const directorKyc = ownerKyc && saved.raw_body === '{"input":{}}' && !saved.url?.endsWith('/selfie');
   const sign = saved.method === 'post' && saved.url === savedStepPaths.sign;
@@ -223,13 +226,18 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
   unavailable = () => new Error('Dealer onboarding step unavailable')
 ): Promise<R> {
   const operationPath = Object.values(savedStepPaths).find(path => path === saved.url);
-  if (saved.method !== 'post' || !operationPath) return run(query);
-  const suffix = operationPath.slice(savedDealerIntake.length);
+  const kycOperation = saved.raw_body === '{{parameters.requestBody}}' && saved.url?.startsWith(savedOwnerKycPrefix)
+    ? saved.url.slice(savedOwnerKycPrefix.length) : undefined;
+  const ownerKyc = ownerKycOperations.has(kycOperation ?? '');
+  if (saved.method !== 'post' || (!operationPath && !ownerKyc)) return run(query);
   const path = query.url ?? '';
   const draftId = path.slice(dealerIntakePath.length).split('/')[0];
   const draftPath = dealerIntakePath + draftId;
-  if (path !== draftPath + '/' + suffix ||
-    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(draftId))
+  const kycPath = ownerKyc && /^\/people\/([1-9][0-9]{0,18})\/kyc\/(start|sync|selfie)$/.exec(path.slice(draftPath.length));
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(draftId) ||
+    (ownerKyc
+      ? !path.startsWith(draftPath + '/') || !kycPath || kycPath[2] !== kycOperation
+      : path !== draftPath + '/' + operationPath?.slice(savedDealerIntake.length)))
     throw unavailable();
 
   const { action, ...input } = JSON.parse(query.raw_body as string).input;
@@ -245,15 +253,20 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
 
   const dossier = operationPath === savedStepPaths.dossier;
   const actions: Readonly<Record<string, readonly [string, string]>> = dossier ? dossierSteps : completionSteps;
-  if (!Object.prototype.hasOwnProperty.call(actions, action)) throw unavailable();
-  const [type, operation] = actions[action];
+  if (!ownerKyc && !Object.prototype.hasOwnProperty.call(actions, action)) throw unavailable();
+  const [type, operation] = ownerKyc ? ['details', kycOperation] : actions[action];
   const view = await run({
     ...query, method: 'get', url: draftPath, url_params: [],
     body_toggle: false, raw_body: undefined, body: [],
   });
-  const draft = view.data as { draft_id: string; step_nodes: DealerStepNode[] } | null;
-  if (view.status !== 'ok' || draft?.draft_id !== draftId || !Array.isArray(draft.step_nodes))
+  const draft = view.data as { draft_id: string; step_nodes: DealerStepNode[]; owner_kyc_step?: boolean; owner_kyc?: { person_id: string } } | null;
+  if (view.status !== 'ok' || draft?.draft_id !== draftId)
     throw unavailable();
+  if (ownerKyc) {
+    if (!kycPath || draft.owner_kyc?.person_id !== kycPath[1]) throw unavailable();
+    if (draft.owner_kyc_step !== true) return run(query);
+  }
+  if (!Array.isArray(draft.step_nodes)) throw unavailable();
   const nodeFor = (stepType: string) => {
     const matches = draft.step_nodes.filter(node => node?.type === stepType);
     const nodeId = matches[0]?.id;
@@ -262,6 +275,9 @@ export async function runDealerSavedStep<T extends NativeOptions, R extends Deal
   };
   const nodeId = nodeFor(type);
   if (!nodeId) throw unavailable();
+
+  if (kycPath)
+    return execute(type, 'KYC', { ...input, person_id: kycPath[1], nodeId, operation });
 
   let result = await execute(type, 'REFERRAL', operation === 'progress'
     ? { nodeId, operation, referral_token: input.referral_token }
