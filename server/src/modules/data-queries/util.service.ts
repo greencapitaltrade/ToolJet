@@ -159,7 +159,6 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
       // The native parser resolves options in place. Preserve the saved route before applying request parameters.
       const savedRestOptions = { ...dataQuery.options };
       let nativeDealerViewer = false;
-      let financialReferral: string | undefined;
       let evidenceReferral: string | undefined;
       let nomineeSession: { token: string; referral: string } | undefined;
       let { sourceOptions, parsedQueryOptions, service } = await this.fetchServiceAndParsedParams(
@@ -238,7 +237,6 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
             if (viewerActor.personToken) {
               nomineeSession = { token: viewerActor.personToken, referral: viewerActor.referral };
             } else {
-              financialReferral = viewerActor.referral;
               evidenceReferral = viewerActor.referral;
             }
           } catch {
@@ -348,7 +346,7 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
               parsedQueryOptions,
               runQuery,
               () => new QueryError('Dealer onboarding step unavailable.', '', { status: 409 }),
-              { financialReferral, evidenceReferral, evidenceSourceBody: sourceOptions.body, nomineeSession }
+              { evidenceReferral, evidenceSourceBody: sourceOptions.body, nomineeSession }
             )
           : runQuery(parsedQueryOptions);
         promises.push(queryPromise);
@@ -946,10 +944,10 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
             // Check type of replacement and assign accordingly
             if (typeof replacement === 'string' || typeof replacement === 'number') {
               // If replacement is a string, perform the replace
-              resolvedValue = resolvedValue.replace(variable, String(replacement));
+              resolvedValue = resolvedValue.replace(variable, () => String(replacement));
             } else {
               // If replacement is an object or an array, assign the whole value to resolvedValue
-              resolvedValue = resolvedValue.replace(variable, JSON.stringify(replacement));
+              resolvedValue = resolvedValue.replace(variable, () => JSON.stringify(replacement));
             }
           }
           if (parent && key !== null) {

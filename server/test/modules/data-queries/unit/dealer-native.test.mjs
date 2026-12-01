@@ -17,26 +17,32 @@ const pinned = { draft_id: draftId, step_nodes: [
   { type: 'agreement', id: 'dealer_contract' },
   { type: 'review', id: 'dealer_review' },
 ] };
-const savedStep = (suffix, input, who = actor) => {
-  const saved = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/' + suffix };
-  const parsed = { ...saved, url: draftPath + '/' + suffix, raw_body: JSON.stringify({ input }) };
+function operationQuery(operation, input, id = draftId) {
+  const saved = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/steps/execute',
+    raw_body: `{"operation":"${operation}","input":{{parameters.requestData}}}` };
+  return [saved, { ...saved, url: '/v1/channel-partners/intakes/' + id + '/steps/execute',
+    raw_body: JSON.stringify({ operation, input }) }];
+}
+
+const savedStep = (operation, input, who = actor) => {
+  const [saved, parsed] = operationQuery(operation, input);
   return [saved, bindDealerReferral(saved, parsed, who)];
 };
 
 test('native dossier and completion queries use Destiny’s pinned step IDs and keep the saved response shape', async () => {
   for (const [suffix, input, type, operation, nodeId] of [
-    ['referral-dossier', { action: 'STATUS' }, 'DETAILS', 'dossier_status', 'business_identity'],
-    ['referral-dossier', { action: 'SAVE_OWN_DIN', version: 3, fields: { din: '12345678' } }, 'DOCUMENTS', 'save_own_din', 'dealer_evidence'],
-    ['referral-completion', { action: 'STATUS' }, 'AGREEMENT', 'progress', 'dealer_contract'],
-    ['referral-completion', { action: 'VERIFY_BANK', version: 3 }, 'AGREEMENT', 'verify_bank', 'dealer_contract'],
-    ['referral-completion', { action: 'FREEZE', version: 3 }, 'AGREEMENT', 'freeze', 'dealer_contract'],
-    ['referral-completion', { action: 'REFRESH', version: 3 }, 'AGREEMENT', 'refresh', 'dealer_contract'],
-    ['referral-completion', { action: 'SUBMIT', version: 3 }, 'REVIEW', 'submit', 'dealer_review'],
+    ['dossier', { action: 'STATUS' }, 'DETAILS', 'dossier_status', 'business_identity'],
+    ['dossier', { action: 'SAVE_OWN_DIN', version: 3, fields: { din: '12345678' } }, 'DOCUMENTS', 'save_own_din', 'dealer_evidence'],
+    ['completion', { action: 'STATUS' }, 'AGREEMENT', 'progress', 'dealer_contract'],
+    ['completion', { action: 'VERIFY_BANK', version: 3 }, 'AGREEMENT', 'verify_bank', 'dealer_contract'],
+    ['completion', { action: 'FREEZE', version: 3 }, 'AGREEMENT', 'freeze', 'dealer_contract'],
+    ['completion', { action: 'REFRESH', version: 3 }, 'AGREEMENT', 'refresh', 'dealer_contract'],
+    ['completion', { action: 'SUBMIT', version: 3 }, 'REVIEW', 'submit', 'dealer_review'],
   ]) {
     const calls = [];
     const result = await runDealerSavedStep(...savedStep(suffix, input), async query => {
       calls.push(query);
-      return { status: 'ok', data: query.method === 'get' ? pinned : { version: 4, ...(suffix === 'referral-completion' && { nodeId }) } };
+      return { status: 'ok', data: query.method === 'get' ? pinned : { version: 4, ...(suffix === 'completion' && { nodeId }) } };
     });
     assert.deepEqual(calls.map(({ method, url }) => [method, url]), [
       ['get', draftPath], ['post', draftPath + '/steps/execute'],
@@ -51,7 +57,7 @@ test('native dossier and completion queries use Destiny’s pinned step IDs and 
 });
 
 test('native PREPARE applies only the current preparation step returned by Destiny', async () => {
-  const saved = savedStep('referral-completion', { action: 'PREPARE', version: 3 });
+  const saved = savedStep('completion', { action: 'PREPARE', version: 3 });
   for (const [version, nodeId, success] of [[3, 'dealer_evidence', true], [4, 'dealer_evidence', false], [3, 'another_node', false]]) {
     const writes = [];
     const run = () => runDealerSavedStep(...saved, async query => {
@@ -73,22 +79,37 @@ test('native PREPARE applies only the current preparation step returned by Desti
   }
 });
 
-test('native participant signing resolves the agreement inside Destiny without reading the dossier', async () => {
-  const participant = { ...actor, personToken: 'p'.repeat(48), participantClaim: false };
+test('public roster saves use the pinned details step and retain literal input', async () => {
+  const input = { version: 7, person: { id: 'person2', name: 'Park $$ Plaza', role: 'Director' } };
+  const calls = [];
+  await runDealerSavedStep(...savedStep('save_draft', input), async query => {
+    calls.push(query);
+    return { status: 'ok', data: query.method === 'get' ? pinned : {} };
+  });
+  assert.deepEqual(calls.map(({ method, url }) => [method, url]), [['get', draftPath], ['post', draftPath + '/steps/execute']]);
+  assert.deepEqual(JSON.parse(calls[1].raw_body), {
+    type: 'DETAILS', kind: 'REFERRAL', data: { ...input, nodeId: 'business_identity', operation: 'save_draft', referral_token: referral },
+  });
+  assert.throws(() => bindDealerReferral(...operationQuery('save_draft', { ...input, orgId: '42' }), actor));
+  assert.throws(() => bindDealerReferral(...operationQuery('save_draft', { version: 7, dossier: {} }), actor));
+  assert.throws(() => bindDealerReferral(...operationQuery('save_draft', input), { ...actor, personToken: 'n'.repeat(50) }));
+});
+
+test('owner signing loads the pinned agreement step before executing', async () => {
   const calls = [];
   const signed = { status: 'ok', data: { status: 'requested', url: 'https://sign.example.test/' } };
-  assert.equal(await runDealerSavedStep(...savedStep('agreement/own-sign', { version: 3 }, participant), async query => {
+  assert.equal(await runDealerSavedStep(...savedStep('sign', { version: 3 }), async query => {
     calls.push(query);
-    return signed;
+    return query.method === 'get' ? { status: 'ok', data: pinned } : signed;
   }), signed);
-  assert.deepEqual(calls.map(({ method, url }) => [method, url]), [['post', draftPath + '/steps/execute']]);
-  assert.deepEqual(JSON.parse(calls[0].raw_body), {
-    type: 'AGREEMENT', kind: 'DIGIO', data: { operation: 'sign', version: 3, referral_token: referral },
+  assert.deepEqual(calls.map(({ method, url }) => [method, url]), [['get', draftPath], ['post', draftPath + '/steps/execute']]);
+  assert.deepEqual(JSON.parse(calls[1].raw_body), {
+    type: 'AGREEMENT', kind: 'DIGIO', data: { operation: 'sign', nodeId: 'dealer_contract', version: 3, referral_token: referral },
   });
 });
 
 test('a missing, foreign, or ambiguous draft projection prevents native step execution', async () => {
-  const saved = savedStep('referral-dossier', { action: 'STATUS' });
+  const saved = savedStep('dossier', { action: 'STATUS' });
   for (const data of [
     { draft_id: draftId },
     { ...pinned, draft_id: '10000000-0000-4000-8000-000000000002' },
@@ -118,9 +139,29 @@ test('rejects forged input and alternate transport controls', () => {
     { body: [['input', 'forged']] }, { json_body: '{"input":{}}' },
   ]) assert.throws(() => bindDealerReferral(base, { ...base, ...change }, actor));
 });
-test('does not rewrite other routes', () => {
-  const other = { ...base, url: '/v1/channel-partners/unrelated' };
-  assert.equal(bindDealerReferral(other, other, actor), other);
+test('limits native dealer queries to configured intake operations', () => {
+  const savedDraft = '/v1/channel-partners/intakes/{{parameters.draftId}}';
+  const saved = { method: 'get', url: savedDraft };
+  const parsed = { ...saved, url: draftPath };
+  assert.equal(bindDealerReferral(saved, parsed, actor), parsed);
+  for (const [method, url] of [
+    ['put', savedDraft],
+    ['post', '/v1/channel-partners/unrelated'],
+    ['post', '/v1/channel-partners/financial-data'],
+    ['get', '/v1/channel-partners/financial-data/{{parameters.requestId}}'],
+    ['post', savedDraft + '/fee/checkout'],
+    ['post', savedDraft + '/fee/refresh'],
+    ['post', savedDraft + '/documents/{{parameters.code}}'],
+    ['post', savedDraft + '/prepare'],
+    ['post', savedDraft + '/request-review'],
+    ['post', savedDraft + '/agreement/own-sign'],
+    ['post', savedDraft + '/referral-dossier'],
+    ['post', savedDraft + '/referral-completion'],
+    ['post', savedDraft + '/people/{{parameters.personId}}/kyc/start'],
+    ['post', savedDraft + '/person-consent-handoffs'],
+    ['post', '/v1/channel-partners/named-person-consent-handoffs/claim'],
+
+  ]) assert.throws(() => bindDealerReferral({ method, url }, { method, url }, actor), /Invalid dealer intake query/);
 });
 test('requires a valid stored referral with the verified actor', async () => {
   const config = JSON.stringify({ sourceId: 'source', appId: 'app', queryIds: ['query'], origin: 'https://dealer.example', organizationId: '18' });
@@ -187,10 +228,10 @@ test('participant claim requires the configured query and server binds both toke
 
 
 test('owner issue binds only a named slot and held referral', () => {
-  const issue = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/person-consent-handoffs', raw_body: '{"input":{"slot_id":"person2"}}' };
-  assert.deepEqual(JSON.parse(bindDealerReferral(issue, issue, actor).raw_body), { input: { slot_id: 'person2', referral_token: referral } });
+  const bound = input => bindDealerReferral(...operationQuery('issue_nominee', input), actor);
+  assert.deepEqual(JSON.parse(bound({ slot_id: 'person2' }).raw_body), { input: { slot_id: 'person2', referral_token: referral } });
   for (const input of [{ mobile: '123' }, { slot_id: 'p', referral_token: 'x' }, { slot_id: 1 }, { slot_id: '' }, { slot_id: 'p', extra: 1 }])
-    assert.throws(() => bindDealerReferral(issue, { ...issue, raw_body: JSON.stringify({ input }) }, actor));
+    assert.throws(() => bound(input));
 });
 
 test('participant permits only pinned native person contracts and strict selfie body', async () => {
@@ -198,31 +239,42 @@ test('participant permits only pinned native person contracts and strict selfie 
   const config = JSON.stringify({ sourceId: 'source', appId: 'app', queryIds: ['claim', 'person'], participantClaimQueryId: 'claim', origin: 'https://dealer.example', organizationId: '18' });
   const binding = { sourceId: 'source', appId: 'app', appVersionId: 'version', currentVersionId: 'version', queryId: 'person', isPublic: true, origin: 'https://dealer.example', cookie: 'a'.repeat(43) };
   const participant = await dealerViewerActor(config, 's'.repeat(32), binding, async () => ({ ...actor, emailVerified: true, personToken: token }));
-  for (const [method, url] of [['get', '/v1/channel-partners/person-consents/{{parameters.consentId}}'], ['post', '/v1/channel-partners/intakes/{{parameters.draftId}}/people/{{parameters.personId}}/kyc/start'], ['post', '/v1/channel-partners/intakes/{{parameters.draftId}}/people/{{parameters.personId}}/kyc/sync']]) {
-    const query = { ...base, method, url, ...(method === 'post' ? { raw_body: '{"input":{}}' } : {}) };
-    assert.equal(bindDealerReferral(query, query, participant), query);
+  const receipt = { ...base, method: 'get', url: '/v1/channel-partners/person-consents/{{parameters.consentId}}' };
+  assert.equal(bindDealerReferral(receipt, receipt, participant), receipt);
+  for (const operation of ['nominee_kyc_start', 'nominee_kyc_sync']) {
+    const input = { person_id: '42' };
+    assert.deepEqual(JSON.parse(bindDealerReferral(...operationQuery(operation, input), participant).raw_body),
+      { input: { ...input, referral_token: referral } });
+    assert.throws(() => bindDealerReferral(...operationQuery(operation, {}), participant));
   }
-  const selfie = { ...base, url: '/v1/channel-partners/person-consents/{{parameters.consentId}}/selfie', raw_body: '{"input":{"selfie":"data:image/jpeg;base64,/9j/AP/Z"}}' };
-  assert.deepEqual(JSON.parse(bindDealerReferral(selfie, selfie, participant).raw_body), { input: { selfie: 'data:image/jpeg;base64,/9j/AP/Z', referral_token: referral } });
-  for (const input of [{ selfie: 'x', referral_token: 'forged' }, { selfie: 2 }, { selfie: 'x', extra: 1 }, ...['/9j/AP/Z', 'data:image/jpeg;base64,/9j/AAAA', 'data:image/jpeg;base64,/9j/AP/Z=', 'data:image/jpeg;base64,' + 'A'.repeat(128 * 1024 + 1)].map(selfie => ({ selfie }))]) assert.throws(() => bindDealerReferral(selfie, { ...selfie, raw_body: JSON.stringify({ input }) }, participant));
+  const selfie = 'data:image/jpeg;base64,/9j/AP/Z';
+  const receipt_id = draftId;
+  assert.deepEqual(JSON.parse(bindDealerReferral(...operationQuery('nominee_kyc_selfie', { receipt_id, selfie }), participant).raw_body),
+    { input: { receipt_id, selfie, referral_token: referral } });
+  for (const input of [{ selfie, referral_token: 'forged' }, { selfie: 2 }, { selfie, extra: 1 },
+    ...['/9j/AP/Z', 'data:image/jpeg;base64,/9j/AAAA', 'data:image/jpeg;base64,/9j/AP/Z=',
+      'data:image/jpeg;base64,' + 'A'.repeat(128 * 1024 + 1)].map(selfie => ({ selfie }))])
+    assert.throws(() => bindDealerReferral(...operationQuery('nominee_kyc_selfie', { receipt_id, ...input }), participant));
   for (const query of [{ ...base }, { ...base, method: 'get', url: '/v1/channel-partners/person-consents/{{parameters.other}}' }, { ...base, url: '/v1/channel-partners/person-consents/resolve' }]) assert.throws(() => bindDealerReferral(query, query, participant));
   await assert.rejects(dealerViewerActor(config, 's'.repeat(32), { ...binding, queryId: 'unlisted' }, async () => ({ ...actor, emailVerified: true, personToken: token })));
 });
 
 test('signing binds the held referral for owner and claimed participant with only version', () => {
-  const sign = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/agreement/own-sign', raw_body: '{"input":{"version":3}}' };
   for (const who of [actor, { ...actor, personToken: 'b'.repeat(50), participantClaim: false }]) {
-    assert.deepEqual(JSON.parse(bindDealerReferral(sign, sign, who).raw_body), { input: { version: 3, referral_token: referral } });
+    assert.deepEqual(JSON.parse(bindDealerReferral(...operationQuery('sign', { version: 3 }), who).raw_body),
+      { input: { version: 3, referral_token: referral } });
     for (const input of [{ version: 3, person_id: '7' }, { version: 3, referral_token: 'forged' }, { version: 0 }, { version: '3' }, {}])
-      assert.throws(() => bindDealerReferral(sign, { ...sign, raw_body: JSON.stringify({ input }) }, who));
+      assert.throws(() => bindDealerReferral(...operationQuery('sign', input), who));
   }
   const participant = { ...actor, personToken: 'b'.repeat(50), participantClaim: false };
-  for (const query of [{ ...sign, method: 'get' }, { ...sign, url: sign.url.replace('own-sign', 'sign') }, { ...sign, url: sign.url.replace('draftId', 'other') }]) assert.throws(() => bindDealerReferral(query, query, participant));
+  const [saved, parsed] = operationQuery('sign', { version: 3 });
+  assert.throws(() => bindDealerReferral({ ...saved, url: saved.url.replace('draftId', 'other') }, parsed, participant));
+  assert.throws(() => bindDealerReferral(saved, { ...parsed, method: 'get' }, participant));
+  assert.throws(() => bindDealerReferral(saved, operationQuery('completion', { version: 3 })[1], participant));
 });
 
 test('completion PREPARE requires a version and binds only the protected referral', () => {
-  const completion = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/referral-completion' };
-  const bind = input => bindDealerReferral(completion, { ...completion, raw_body: JSON.stringify({ input }) }, actor);
+  const bind = input => bindDealerReferral(...operationQuery('completion', input), actor);
   assert.deepEqual(JSON.parse(bind({ action: 'PREPARE', version: 3 }).raw_body), {
     input: { action: 'PREPARE', version: 3, referral_token: referral },
   });
@@ -234,23 +286,20 @@ test('completion PREPARE requires a version and binds only the protected referra
 });
 
 test('completion is owner-only and accepts the exact advertised action packet', () => {
-  const completion = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/referral-completion' };
   for (const input of [{ action: 'STATUS' }, ...['FREEZE', 'REFRESH', 'VERIFY_BANK', 'SUBMIT'].map(action => ({ action, version: 3 }))]) {
-    const query = { ...completion, raw_body: JSON.stringify({ input }) };
-    assert.deepEqual(JSON.parse(bindDealerReferral(query, query, actor).raw_body), { input: { ...input, referral_token: referral } });
-    assert.throws(() => bindDealerReferral(query, query, { ...actor, personToken: 'b'.repeat(50), participantClaim: false }));
+    const query = operationQuery('completion', input);
+    assert.deepEqual(JSON.parse(bindDealerReferral(...query, actor).raw_body), { input: { ...input, referral_token: referral } });
+    assert.throws(() => bindDealerReferral(...query, { ...actor, personToken: 'b'.repeat(50), participantClaim: false }));
   }
   for (const input of [{ action: 'STATUS', version: 3 }, { action: 'FREEZE' }, { action: 'FREEZE', version: 0 }, { action: 'FREEZE', version: 3, actor: '7' }, { action: 'OTHER', version: 3 }])
-    assert.throws(() => bindDealerReferral(completion, { ...completion, raw_body: JSON.stringify({ input }) }, actor));
+    assert.throws(() => bindDealerReferral(...operationQuery('completion', input), actor));
 });
 
 test('owner KYC uses only the pinned shared step and sends JSON', async () => {
   const personId = '9007199254740993';
   for (const operation of ['start', 'sync', 'selfie']) {
-    const saved = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/people/{{parameters.personId}}/kyc/' + operation,
-      raw_body: '{{parameters.requestBody}}' };
-    const input = { version: 3, ...(operation === 'selfie' ? { selfie: 'data:image/jpeg;base64,/9j/AP/Z' } : {}) };
-    const parsed = { ...saved, url: draftPath + '/people/' + personId + '/kyc/' + operation, raw_body: JSON.stringify({ input }) };
+    const input = { person_id: personId, version: 3, ...(operation === 'selfie' ? { selfie: 'data:image/jpeg;base64,/9j/AP/Z' } : {}) };
+    const [saved, parsed] = operationQuery('owner_kyc_' + operation, input);
     const query = bindDealerReferral(saved, parsed, actor);
     const calls = [];
     const view = { ...pinned, owner_kyc: { person_id: personId } };
@@ -279,43 +328,41 @@ test('owner KYC uses only the pinned shared step and sends JSON', async () => {
     calls.length = 0;
     await assert.rejects(runDealerSavedStep(saved, query, run({ ...view, owner_kyc: { person_id: '1' } })));
     assert.equal(calls.length, 1);
-    await assert.rejects(runDealerSavedStep(saved, { ...query, url: query.url.replace('/kyc/' + operation, '/kyc/invalid') }, run(view)));
+    await assert.rejects(runDealerSavedStep(saved, { ...query, url: query.url.replace('/steps/execute', '/steps/invalid') }, run(view)));
     assert.equal(calls.length, 1);
   }
 });
 
 test('owner KYC injects held referral only into versioned owner packets', () => {
-  const path = '/v1/channel-partners/intakes/{{parameters.draftId}}/people/{{parameters.personId}}/kyc/';
   const participant = { ...actor, personToken: 'b'.repeat(50), participantClaim: false };
   for (const action of ['start', 'sync', 'selfie']) {
-    const saved = { ...base, url: path + action, raw_body: '{{parameters.requestBody}}' };
-    const input = { version: 3, ...(action === 'selfie' ? { selfie: 'data:image/jpeg;base64,/9j/AP/Z' } : {}) };
-    const parsed = { ...saved, raw_body: JSON.stringify({ input }) };
-    assert.deepEqual(JSON.parse(bindDealerReferral(saved, parsed, actor).raw_body), { input: { ...input, referral_token: referral } });
-    assert.throws(() => bindDealerReferral(saved, parsed, participant));
-    for (const bad of [{ ...input, referral_token: 'x' }, { ...input, version: 0 }, { ...input, extra: 1 }, ...(action === 'selfie' ? [{ version: 3, selfie: '/9j/AP/Z' }] : [])])
-      assert.throws(() => bindDealerReferral(saved, { ...parsed, raw_body: JSON.stringify({ input: bad }) }, actor));
+    const operation = 'owner_kyc_' + action;
+    const input = { person_id: '42', version: 3, ...(action === 'selfie' ? { selfie: 'data:image/jpeg;base64,/9j/AP/Z' } : {}) };
+    const query = operationQuery(operation, input);
+    assert.deepEqual(JSON.parse(bindDealerReferral(...query, actor).raw_body), { input: { ...input, referral_token: referral } });
+    assert.throws(() => bindDealerReferral(...query, participant));
+    for (const bad of [{ ...input, person_id: 42 }, { ...input, referral_token: 'x' }, { ...input, version: 0 }, { ...input, extra: 1 }, ...(action === 'selfie' ? [{ ...input, selfie: '/9j/AP/Z' }] : [])])
+      assert.throws(() => bindDealerReferral(...operationQuery(operation, bad), actor));
   }
-  const director = { ...base, url: path + 'start', raw_body: '{"input":{}}' };
-  assert.throws(() => bindDealerReferral(director, director, actor));
-  assert.throws(() => bindDealerReferral(director, { ...director, raw_body: '{"input":{"version":3}}' }, participant));
-  const receipt = { ...base, url: '/v1/channel-partners/person-consents/{{parameters.consentId}}/selfie', raw_body: '{"input":{"selfie":"x"}}' };
+  assert.throws(() => bindDealerReferral(...operationQuery('nominee_kyc_start', { person_id: '42' }), actor));
+  assert.throws(() => bindDealerReferral(...operationQuery('nominee_kyc_start', { person_id: '42', version: 3 }), participant));
+  assert.throws(() => bindDealerReferral(...operationQuery('nominee_kyc_selfie', { receipt_id: draftId, selfie: 'x' }), actor));
+  const receipt = { ...base, method: 'get', url: '/v1/channel-partners/person-consents/{{parameters.consentId}}' };
   assert.throws(() => bindDealerReferral(receipt, receipt, actor));
-  const receiptGet = { ...receipt, method: 'get', url: '/v1/channel-partners/person-consents/{{parameters.consentId}}' };
-  assert.throws(() => bindDealerReferral(receiptGet, receiptGet, actor));
 });
 
- test('owner dossier binds only exact action envelopes and rejects participant and forged fields', () => {
-  const saved = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/referral-dossier', raw_body: '{{parameters.requestBody}}' };
+test('owner dossier binds only exact action envelopes and rejects participant and forged fields', () => {
   const participant = { ...actor, personToken: 'b'.repeat(50), participantClaim: false };
   for (const input of [{ action: 'STATUS' }, { action: 'SAVE_HISTORY', version: 3, fields: { bank: { from: 'a', to: 'b' } } }, { action: 'SAVE_OWN_DIN', version: 3, fields: { din: '12345678' } }, { action: 'SAVE_EXECUTION', version: 3, fields: Object.fromEntries(['legal_name', 'registered_address', 'additional_address', 'signatory_name', 'signatory_designation', 'bank_account_holder', 'bank_name', 'bank_account_number', 'confirm_account_number', 'bank_ifsc', 'approved_outlets'].map(key => [key, 'value'])) }]) {
-    const parsed = { ...saved, raw_body: JSON.stringify({ input }) };
+    const [saved, parsed] = operationQuery('dossier', input);
     assert.deepEqual(JSON.parse(bindDealerReferral(saved, parsed, actor).raw_body), { input: { ...input, referral_token: referral } });
     assert.throws(() => bindDealerReferral(saved, parsed, participant));
   }
   for (const input of [{ action: 'STATUS', version: 3 }, { action: 'SAVE_HISTORY', version: 0, fields: {} }, { action: 'SAVE_HISTORY', version: 3 }, { action: 'SAVE_HISTORY', version: 3, fields: [] }, { action: 'SAVE_HISTORY', version: 3, fields: { actor: 'x' } }, { action: 'SAVE_HISTORY', version: 3, fields: { bank: { referral_token: 'x' } } }, { action: 'OTHER', version: 3, fields: {} }, { action: 'STATUS', actor: 'x' }])
-    assert.throws(() => bindDealerReferral(saved, { ...saved, raw_body: JSON.stringify({ input }) }, actor));
-  for (const query of [{ ...saved, method: 'get' }, { ...saved, url: saved.url.replace('draftId', 'other') }, { ...saved, url: saved.url.replace('referral-dossier', 'Referral-dossier') }]) assert.throws(() => bindDealerReferral(query, query, participant));
+    assert.throws(() => bindDealerReferral(...operationQuery('dossier', input), actor));
+  const [saved, parsed] = operationQuery('dossier', { action: 'STATUS' });
+  for (const invalid of [{ ...saved, method: 'get' }, { ...saved, url: saved.url.replace('draftId', 'other') }])
+    assert.throws(() => bindDealerReferral(invalid, parsed, actor));
 });
 
 // Set both paths to mounted source files to verify the complete widget-to-Destiny wire contract.
@@ -324,11 +371,13 @@ test('director selfie wire packet passes the actual Destiny JPEG parser', { skip
   const { parseJpegDataUrl } = require(process.env.DESTINY_JPEG_MODULE);
   const { createDirector } = require(process.env.DIRECTOR_WIDGET_MODULE);
   const participant = { ...actor, personToken: 'b'.repeat(50), participantClaim: false };
-  const saved = { ...base, url: '/v1/channel-partners/person-consents/{{parameters.consentId}}/selfie', raw_body: '{{parameters.requestBody}}' };
   const receipt = { id: '12345678-1234-1234-1234-123456789abc', status: 'accepted', draft_id: 'abcdefab-1234-1234-1234-123456789abc', person_id: '702', version: 2, kyc: { status: 'pending' }, selfie_available: true };
   let wire;
   const widget = createDirector({ runQuery: async (name, params) => {
-    if (name === 'dealerPersonSelfie') wire = JSON.parse(bindDealerReferral(saved, { ...saved, raw_body: params.requestBody }, participant).raw_body);
+    if (name === 'dealerPersonSelfie') {
+      wire = JSON.parse(bindDealerReferral(...operationQuery('nominee_kyc_selfie',
+        JSON.parse(params.requestData), params.draftId), participant).raw_body);
+    }
     return { status: 'ok', data: receipt };
   } }, []);
   await widget.selfie(receipt, '/9j/AP/Z');
@@ -336,41 +385,43 @@ test('director selfie wire packet passes the actual Destiny JPEG parser', { skip
   assert.equal(parseJpegDataUrl(wire.input.selfie), '/9j/AP/Z');
 });
 
-test('requires scoped owner financial data requests', () => {
-  const draft = 'abcdefab-1234-1234-1234-123456789abc';
-  const input = { draft_id: draft, version: 2, purpose: 'bank', mobile: '9876543210', request_id: 'req-123' };
-  const start = { method: 'post', url: '/v1/channel-partners/financial-data', body_toggle: true, body: [], raw_body: '{{parameters.requestBody}}', url_params: [] };
-  const parsed = { ...start, raw_body: JSON.stringify({ input }) };
-  assert.equal(bindDealerReferral(start, parsed, actor), parsed);
-  for (const bad of [{ ...input, draft_id: '' }, { ...input, version: '2' }, { ...input, purpose: 'other' }, { ...input, mobile: '' }, { ...input, request_id: '' }])
-    assert.throws(() => bindDealerReferral(start, { ...parsed, raw_body: JSON.stringify({ input: bad }) }, actor));
-  for (const [method, suffix] of [['get', ''], ['post', '/sync'], ['post', '/data']]) {
-    const saved = { method, url: '/v1/channel-partners/financial-data/{{parameters.requestId}}' + suffix, url_params: [['draft_id', '{{parameters.draftId}}']] };
-    const query = { ...saved, url: '/v1/channel-partners/financial-data/req-123' + suffix, url_params: [['draft_id', draft]] };
-    assert.equal(bindDealerReferral(saved, query, actor), query);
-    assert.throws(() => bindDealerReferral(saved, query, actor, { url_parameters: [['draft_id', draft]] }));
-    assert.throws(() => bindDealerReferral(saved, query, { ...actor, personToken: 'p'.repeat(48) }));
-    for (const params of [[], [['draft_id', '']], [['draft_id', draft], ['draft_id', draft]]])
-      assert.throws(() => bindDealerReferral(saved, { ...query, url_params: params }, actor));
-  }
+function savedEvidenceStep(kind, input) {
+  const saved = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/steps/execute',
+    raw_body: `{"type":"DOCUMENTS","kind":"${kind}","data":{{parameters.requestData}}}` };
+  const parsed = { ...saved, url: draftPath + '/steps/execute',
+    raw_body: JSON.stringify({ type: 'DOCUMENTS', kind, data: input }) };
+  return [saved, parsed];
+}
+
+test('requires owner scope and a validated packet for protected financial steps', () => {
+  const data = { operation: 'start', version: 2, purpose: 'bank', mobile: '9876543210', request_id: 'req-123' };
+  const [saved, parsed] = savedEvidenceStep('AA', data);
+  assert.equal(bindDealerReferral(saved, parsed, actor), parsed);
+  assert.throws(() => bindDealerReferral(saved, parsed, { ...actor, personToken: 'p'.repeat(48) }));
+  for (const input of [
+    { ...data, version: '2' }, { ...data, purpose: 'other' }, { ...data, mobile: '' }, { ...data, request_id: '' },
+    { ...data, draft_id: draftId }, { ...data, nodeId: 'injected' }, { ...data, referral_token: 'injected' },
+    { ...data, operation: 'attached_data' }, { operation: 'get', request_id: 'wrong' },
+    { operation: 'sync', request_id: draftId, version: 5 },
+    { operation: 'attach', version: 2, request_id: draftId, purpose: 'gst', linked_account_ref: '' },
+  ]) assert.throws(() => bindDealerReferral(...savedEvidenceStep('AA', input), actor));
+  for (const change of [
+    { url: draftPath + '/wrong/steps/execute' }, { body_toggle: false }, { json_body: {} },
+    { body: [['kind', 'AA']] }, { raw_body: JSON.stringify({ type: 'DETAILS', kind: 'AA', data }) },
+    { raw_body: JSON.stringify({ type: 'DOCUMENTS', kind: 'FEE', data }) },
+  ]) assert.throws(() => bindDealerReferral(saved, { ...parsed, ...change }, actor));
 });
 
 test('routes the saved bank and GST requests through the pinned documents step', async () => {
   const requestId = '10000000-0000-4000-8000-000000000001';
-  const financialPath = '/v1/channel-partners/financial-data';
-  const start = { method: 'post', url: financialPath, body_toggle: true, body: [], raw_body: '{{parameters.requestBody}}', url_params: [] };
-  const startInput = { draft_id: draftId, version: 3, purpose: 'bank', mobile: '9876543210', request_id: 'client-key', pan: 'AAAAA1234A' };
-  const attach = { ...start, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/steps/execute' };
-  const attachInput = { version: 3, purpose: 'gst', request_id: requestId, linked_account_ref: 'synthetic' };
   const plans = [
-    [start, { ...start, raw_body: JSON.stringify({ input: startInput }) }, 'start', { version: 3, purpose: 'bank', mobile: '9876543210', request_id: 'client-key' }],
-    [attach, { ...attach, url: draftPath + '/steps/execute', raw_body: JSON.stringify({ type: 'DOCUMENTS', kind: 'FILE', data: { ...attachInput, operation: 'attach_financial_data', nodeId: 'dealer_evidence' } }) }, 'attach', attachInput],
+    ['start', { version: 3, purpose: 'bank', mobile: '9876543210', request_id: 'client-key' }],
+    ['start', { version: 3, purpose: 'gst', mobile: '9876543210', request_id: 'gst-key' }],
+    ['attach', { version: 3, purpose: 'gst', request_id: requestId, linked_account_ref: 'synthetic' }],
+    ...['get', 'sync', 'data'].map(operation => [operation, { request_id: requestId }]),
   ];
-  for (const [method, suffix, operation] of [['get', '', 'get'], ['post', '/sync', 'sync'], ['post', '/data', 'data']]) {
-    const saved = { method, url: financialPath + '/{{parameters.requestId}}' + suffix, url_params: [['draft_id', '{{parameters.draftId}}']] };
-    plans.push([saved, { ...saved, url: financialPath + '/' + requestId + suffix, url_params: [['draft_id', draftId]] }, operation, { version: 3, request_id: requestId }]);
-  }
-  for (const [saved, parsed, operation, input] of plans) {
+  for (const [operation, input] of plans) {
+    const [saved, parsed] = savedEvidenceStep('AA', { ...input, operation });
     const query = bindDealerReferral(saved, { ...parsed, headers: [['content-type', 'text/plain']] }, actor);
     const calls = [];
     const headers = [];
@@ -380,7 +431,7 @@ test('routes the saved bank and GST requests through the pinned documents step',
       if (options.url === draftPath) return { status: 'ok', data: { ...pinned, version: 3, financial_aa_step: true } };
       return { status: 'ok', data: { operation } };
     };
-    const response = await runDealerSavedStep(saved, query, run, undefined, { financialReferral: referral });
+    const response = await runDealerSavedStep(saved, query, run, undefined, { evidenceReferral: referral });
     assert.deepEqual(response, { status: 'ok', data: { operation } });
     assert.equal(calls.length, 2);
     assert.equal(calls[0].method, 'get');
@@ -388,7 +439,7 @@ test('routes the saved bank and GST requests through the pinned documents step',
     assert.deepEqual(calls[1].url_params, []);
     assert.equal(calls[1].url, draftPath + '/steps/execute');
     assert.deepEqual(headers[1], { 'Content-Type': 'application/json', 'X-GCT-Org-Id': '18' });
-    assert.deepEqual(JSON.parse(calls[1].raw_body), { type: 'DOCUMENTS', kind: 'AA', data: { ...input, referral_token: referral, nodeId: 'dealer_evidence', operation } });
+    assert.deepEqual(JSON.parse(calls[1].raw_body), { type: 'DOCUMENTS', kind: 'AA', data: { version: 3, ...input, referral_token: referral, nodeId: 'dealer_evidence', operation } });
 
     calls.length = 0;
     await assert.rejects(runDealerSavedStep(saved, query, run));
@@ -396,14 +447,14 @@ test('routes the saved bank and GST requests through the pinned documents step',
     await assert.rejects(runDealerSavedStep(saved, query, async (options) => {
       calls.push(options);
       return { status: 'ok', data: { ...pinned, version: 3 } };
-    }, undefined, { financialReferral: referral }));
+    }, undefined, { evidenceReferral: referral }));
     assert.equal(calls.length, 1);
 
     calls.length = 0;
     await assert.rejects(runDealerSavedStep(saved, query, async (options) => {
       calls.push(options);
       return { status: 'ok', data: { ...pinned, version: 3, financial_aa_step: true, step_nodes: [...pinned.step_nodes, { type: 'documents', id: 'duplicate' }] } };
-    }, undefined, { financialReferral: referral }), /Dealer onboarding step unavailable/);
+    }, undefined, { evidenceReferral: referral }), /Dealer onboarding step unavailable/);
     assert.equal(calls.length, 1);
   }
 });
@@ -420,7 +471,7 @@ test('rejects caller AA packets on the generic execute query before execution', 
     { body_toggle: false, body: [['type', 'DOCUMENTS'], ['kind', 'AA'], ['data', JSON.stringify(packet.data)]] },
     { body_toggle: false, body: [[{}, 'FILE']] },
   ]) {
-    assert.throws(() => bindDealerReferral(saved, { ...parsed, ...transport }, actor), /Invalid dealer financial step/);
+    assert.throws(() => bindDealerReferral(saved, { ...parsed, ...transport }, actor), /Invalid dealer step/);
   }
 });
 
@@ -429,11 +480,10 @@ test('binds protected multipart capture and fee requests to the pinned documents
   const savedCapture = { method: 'post', url: '/v1/channel-partners/intakes/{{parameters.draftId}}/steps/execute', body_toggle: false };
   const captureInput = { nodeId: 'ui_document', operation: 'upload', code: 'proprietorship_proof', version: 3 };
   const parsedCapture = { ...savedCapture, url: draftPath + '/steps/execute', body: [['type', 'DOCUMENTS'], ['kind', 'FILE'], ['data', JSON.stringify(captureInput)], ['file', file]] };
-  const savedFee = { method: 'post', url: '/v1/channel-partners/intakes/{{parameters.draftId}}/fee/checkout', body: [] };
   for (const [saved, parsed, operation] of [
     [savedCapture, parsedCapture, 'upload'],
-    [savedFee, { ...savedFee, url: draftPath + '/fee/checkout' }, 'checkout'],
-    [{ ...savedFee, url: savedFee.url.replace('checkout', 'refresh') }, { ...savedFee, url: draftPath + '/fee/refresh' }, 'refresh'],
+    [...savedEvidenceStep('FEE', { operation: 'checkout' }), 'checkout'],
+    [...savedEvidenceStep('FEE', { operation: 'refresh' }), 'refresh'],
   ]) {
     const query = bindDealerReferral(saved, parsed, actor);
     const calls = [];
@@ -494,8 +544,7 @@ test('binds protected multipart capture and fee requests to the pinned documents
   assert.deepEqual(sourceModes, [undefined, true]);
 });
 test('nominee issuance uses the held owner referral and the pinned documents step', async () => {
-  const saved = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/person-consent-handoffs', raw_body: '{"input":{"slot_id":"person2"}}' };
-  const query = bindDealerReferral(saved, { ...saved, url: draftPath + '/person-consent-handoffs' }, actor);
+  const [saved, query] = savedStep('issue_nominee', { slot_id: 'person2' });
   const calls = [];
   const run = async (options) => {
     calls.push(options);
@@ -551,12 +600,8 @@ test('saved claimant KYC and selfie execute only the confirmed documents step', 
   const selfie = 'data:image/jpeg;base64,/9j/AP/Z';
   for (const operation of ['start', 'sync', 'selfie']) {
     const selfieQuery = operation === 'selfie';
-    const saved = { ...base, method: 'post',
-      url: selfieQuery ? '/v1/channel-partners/person-consents/{{parameters.consentId}}/selfie' :
-        `/v1/channel-partners/intakes/{{parameters.draftId}}/people/{{parameters.personId}}/kyc/${operation}`,
-      raw_body: selfieQuery ? JSON.stringify({ input: { selfie } }) : '{"input":{}}' };
-    const parsed = { ...saved, url: selfieQuery ? `/v1/channel-partners/person-consents/${receiptId}/selfie` :
-      `${draftPath}/people/${personId}/kyc/${operation}` };
+    const input = selfieQuery ? { receipt_id: receiptId, selfie } : { person_id: personId };
+    const [saved, parsed] = operationQuery('nominee_kyc_' + operation, input);
     const query = bindDealerReferral(saved, parsed, { ...actor, personToken });
     const calls = [];
     const run = async (options, _omitBody, useQueryContentType) => {
@@ -610,9 +655,7 @@ test('saved claimant signing checks the prepared agreement and the viewer revisi
   const personToken = 'n'.repeat(50);
   const bootstrap = '/v1/channel-partners/person-consents/resolve';
   const session = { nomineeSession: { token: personToken, referral } };
-  const saved = { ...base, url: '/v1/channel-partners/intakes/{{parameters.draftId}}/agreement/own-sign',
-    raw_body: JSON.stringify({ input: { version: 7 } }) };
-  const query = bindDealerReferral(saved, { ...saved, url: draftPath + '/agreement/own-sign' }, { ...actor, personToken });
+  const [saved, query] = savedStep('sign', { version: 7 }, { ...actor, personToken });
   const receipt = { id, status: 'accepted', draft_id: draftId, person_id: '200', version: 7,
     agreement_prepared: true, agreement_step_id: 'dealer_contract' };
   const calls = [];
