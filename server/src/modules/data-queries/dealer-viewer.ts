@@ -19,7 +19,6 @@ type Config = ApplicantSessionScope & {
   appId: string;
   queryIds: string[];
   participantClaimQueryId?: string;
-  referralOrganizationId?: string;
 };
 type Actor = {
   userId?: unknown;
@@ -56,18 +55,8 @@ export function dealerViewerConfig(raw?: string, secret?: string): Config | null
       (typeof value.participantClaimQueryId !== 'string' || !value.queryIds.includes(value.participantClaimQueryId))
     )
       throw new Error();
-    const { referralOrganizationId } = value;
-    if (
-      referralOrganizationId !== undefined &&
-      (typeof referralOrganizationId !== 'string' ||
-        !/^[1-9][0-9]{0,18}$/.test(referralOrganizationId) ||
-        (referralOrganizationId.length === 19 && referralOrganizationId > '9223372036854775807'))
-    )
-      throw new Error();
-    const sessionScope =
-      referralOrganizationId && referralOrganizationId !== value.organizationId
-        ? 'tooljet-dealer-viewer-referral-session-v1\0' + JSON.stringify([value.sourceId, referralOrganizationId])
-        : 'tooljet-dealer-viewer-session-v1\0' + value.sourceId;
+    if (Object.prototype.hasOwnProperty.call(value, 'referralOrganizationId')) throw new Error();
+    const sessionScope = 'tooljet-dealer-viewer-session-v1\0' + value.sourceId;
     const lspSecret = createHmac('sha256', secret).update(sessionScope).digest('hex');
     return {
       origin: value.origin,
@@ -77,7 +66,6 @@ export function dealerViewerConfig(raw?: string, secret?: string): Config | null
       appId: value.appId,
       queryIds: value.queryIds,
       participantClaimQueryId: value.participantClaimQueryId,
-      ...(referralOrganizationId && { referralOrganizationId }),
     };
   } catch {
     throw new Error('Invalid dealer viewer configuration');
