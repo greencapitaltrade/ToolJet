@@ -321,7 +321,7 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
               ? {
                   ...sourceOptions,
                   ...(omitSourceBody && { body: [] }),
-                  ...(useQueryContentType && { headers: withoutContentType(sourceOptions.headers) }),
+                  ...(useQueryContentType && { headers: withoutContentType(sourceOptions['headers']) }),
                 }
               : sourceOptions;
           return service.run(
@@ -349,7 +349,7 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
               parsedQueryOptions,
               runQuery,
               () => new QueryError('Dealer onboarding step unavailable.', '', { status: 409 }),
-              { evidenceReferral, evidenceSourceBody: sourceOptions.body, nomineeSession }
+              { evidenceReferral, evidenceSourceBody: sourceOptions['body'], nomineeSession }
             )
           : runQuery(parsedQueryOptions);
         promises.push(queryPromise);
