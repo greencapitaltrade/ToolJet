@@ -166,7 +166,7 @@ export class DealerViewerController {
       )
         throw new Error();
       const session = await ctx.login.callback(
-        { state, code, ...(iss !== undefined ? { iss } : {}) },
+        { state, code, ...(typeof iss === 'string' ? { iss } : {}) },
         req.cookies?.[FLOW_COOKIE],
         req.cookies?.[STATE_COOKIE]
       );
