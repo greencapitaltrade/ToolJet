@@ -31,6 +31,7 @@ describe('Native REST queries with verified OIDC identity', () => {
     url: `${origin}/`,
     headers: [
       ['X-Gct-User-Id', 'configured-value'],
+      ['X-GCT-Org-Id', id],
       ['api-secret', 'synthetic-service-key'],
     ] as [string, string][],
   };
@@ -81,7 +82,7 @@ describe('Native REST queries with verified OIDC identity', () => {
     expect(resourceActionsPermission).not.toHaveBeenCalled();
   });
 
-  it('stamps canonical decimal actor identifiers and preserves native service credentials', async () => {
+  it('forwards the verified user and service credentials without supplying an organization', async () => {
     const result = await prepareOidcRestQuery(origin, saved, parsed, source, user, sessions);
 
     expect(result.sourceOptions).toMatchObject({
@@ -89,7 +90,6 @@ describe('Native REST queries with verified OIDC identity', () => {
       headers: [
         ['api-secret', 'synthetic-service-key'],
         ['x-gct-user-id', userId],
-        ['x-gct-org-id', orgId],
       ],
     });
     expect(result.queryOptions).toEqual({ ...parsed, headers: [['Content-Type', 'application/json']] });
@@ -101,6 +101,14 @@ describe('Native REST queries with verified OIDC identity', () => {
         headers: { 'x-gct-oidc-issuer': issuer, 'x-gct-oidc-client-id': 'test-client' },
       })
     );
+  });
+
+  it('accepts a verified subject without an organization claim in the identity response', async () => {
+    jest.mocked(fetch).mockResolvedValue(Response.json({ sub: userId }));
+
+    await expect(prepareOidcRestQuery(origin, saved, parsed, source, user, sessions)).resolves.toMatchObject({
+      sourceOptions: { headers: [['api-secret', 'synthetic-service-key'], ['x-gct-user-id', userId]] },
+    });
   });
 
   it('selects the current workspace registration without accepting a different session client', async () => {

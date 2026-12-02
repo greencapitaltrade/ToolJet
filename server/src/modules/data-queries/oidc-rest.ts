@@ -4,7 +4,7 @@ import type { User } from '@entities/user.entity';
 import type { AbilityService } from '@modules/ability/interfaces/IService';
 import { MODULES } from '@modules/app/constants/modules';
 import { getConfiguredOidcSettings, getManagedOidcRegistrations } from '@modules/auth/oauth/configured-oidc.config';
-import { OidcActorUser, resolveThorActor, ThorActorError } from '@modules/auth/oauth/configured-oidc-workspace';
+import { OidcActorUser, resolveThorUserId, ThorActorError } from '@modules/auth/oauth/configured-oidc-workspace';
 import type { SessionUtilService } from '@modules/session/util.service';
 import { ForbiddenException } from '@nestjs/common';
 import { QueryError } from '@tooljet/plugins';
@@ -118,12 +118,12 @@ export async function prepareOidcRestQuery(
   if (!settings) throw new QueryError('Sign in to use this connection.', '', { status: 401 });
 
   try {
-    const { userId, thorOrganizationId } = await resolveThorActor(sessions, user, { ...settings, thorOrigin });
+    const userId = await resolveThorUserId(sessions, user, { ...settings, thorOrigin });
     return {
       sourceOptions: {
         ...source,
         url: origin,
-        headers: [...forwardedHeaders(source.headers), ['x-gct-user-id', userId], ['x-gct-org-id', thorOrganizationId]],
+        headers: [...forwardedHeaders(source.headers), ['x-gct-user-id', userId]],
       },
       queryOptions: { ...parsed, headers: forwardedHeaders(parsed.headers) },
     };

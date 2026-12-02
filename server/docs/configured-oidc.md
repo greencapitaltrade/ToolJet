@@ -59,4 +59,4 @@ Create a global REST API data source with the service's literal private origin a
 - Set `TOOLJET_OIDC_REST_SOURCES` to a JSON object mapping each installed data source UUID to its private service origin. Both settings accept Kubernetes service origins under `.svc.cluster.local`.
 - Save each native query with a fixed HTTP method and a root-relative path. Parameters may occupy individual path segments, such as `/v1/records/{{parameters.recordId}}`. Use the query's URL parameters tab for query-string fields.
 
-The REST connector resolves the current Thor subject server-side and sends the canonical IDs in `x-gct-user-id` and `x-gct-org-id` to the configured origin. It returns the normal query result and accepts service responses only from that origin.
+The REST connector resolves the current Thor subject server-side and sends `x-gct-user-id` to the configured origin. The receiving service resolves the user's organization and access to its resources. The connector returns the normal query result and accepts service responses only from that origin.
