@@ -113,16 +113,17 @@ export async function prepareOidcRestQuery(
   }
   if (!user) throw new QueryError('Sign in to use this connection.', '', { status: 401 });
   if (source.auth_type === 'oauth' || source.auth_type === 'oauth2') throw configuredSourceError();
-  const settings = managed.get(user.organizationId) ?? (legacy?.workspaceId === user.organizationId ? legacy : null);
+  const { organizationId: workspaceId } = user;
+  const settings = managed.get(workspaceId) ?? (legacy?.workspaceId === workspaceId ? legacy : null);
   if (!settings) throw new QueryError('Sign in to use this connection.', '', { status: 401 });
 
   try {
-    const { userId, organizationId } = await resolveThorActor(sessions, user, { ...settings, thorOrigin });
+    const { userId, thorOrganizationId } = await resolveThorActor(sessions, user, { ...settings, thorOrigin });
     return {
       sourceOptions: {
         ...source,
         url: origin,
-        headers: [...forwardedHeaders(source.headers), ['x-gct-user-id', userId], ['x-gct-org-id', organizationId]],
+        headers: [...forwardedHeaders(source.headers), ['x-gct-user-id', userId], ['x-gct-org-id', thorOrganizationId]],
       },
       queryOptions: { ...parsed, headers: forwardedHeaders(parsed.headers) },
     };

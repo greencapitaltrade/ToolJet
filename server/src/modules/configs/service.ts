@@ -6,8 +6,6 @@ import { getMcpOAuthPublicConfig } from './mcp-oauth-public-config';
 import { InMemoryCacheService } from '@modules/inMemoryCache/in-memory-cache.service';
 import { getConfiguredOidcSettings } from '@modules/auth/oauth/configured-oidc.config';
 import { BORROWER_ONBOARDING_ENV } from '@modules/borrower-onboarding/relay';
-import { DEALER_ONBOARDING_ENV } from '@modules/dealer-onboarding/relay';
-import { DEALER_PARTICIPANT_ENV } from '@modules/dealer-onboarding/participant';
 import { OIDC_REST_SOURCES_ENV, OIDC_THOR_ORIGIN_ENV } from '@modules/data-queries/oidc-rest';
 
 // Instance-wide (not per-user/per-org) settings + env vars. Concurrent calls (the bootstrap burst on
@@ -112,13 +110,9 @@ export class ConfigService implements IConfigService {
       .map((envVar) => envVar.trim())
       .filter(
         (envVar) =>
-          ![
-            BORROWER_ONBOARDING_ENV,
-            DEALER_ONBOARDING_ENV,
-            DEALER_PARTICIPANT_ENV,
-            OIDC_REST_SOURCES_ENV,
-            OIDC_THOR_ORIGIN_ENV,
-          ].includes(envVar)
+          !envVar.startsWith('TOOLJET_DEALER_') &&
+          !/^TOOLJET_OIDC_CLIENT_SECRET(?:_|$)/.test(envVar) &&
+          ![BORROWER_ONBOARDING_ENV, OIDC_REST_SOURCES_ENV, OIDC_THOR_ORIGIN_ENV].includes(envVar)
       );
 
     return whitelistedConfigVars;

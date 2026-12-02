@@ -444,14 +444,12 @@ it('fails closed before any OTP on a foreign or invalid scoped invitation', asyn
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it('partitions shared applicant sessions by purpose and exact tenant scope', async () => {
+it('partitions borrower sessions by exact tenant scope', async () => {
   const { call, redis, getCookie } = setup();
   await call('entry', {}, { referralToken });
   const borrower = new ApplicantSessions(redis, 'borrower');
-  const dealer = new ApplicantSessions(redis, 'dealer');
   const cookie = getCookie();
   expect(await borrower.get(borrower.key(config, cookie))).not.toBeNull();
-  expect(await dealer.get(dealer.key(config, cookie))).toBeNull();
   expect(await borrower.get(borrower.key({ ...config, organizationId: '42' }, cookie))).toBeNull();
 });
 

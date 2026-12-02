@@ -18,7 +18,7 @@ export async function resolveThorActor(
   sessions: SessionUtilService,
   user: OidcActorUser,
   config: { issuer: string; clientId: string; thorOrigin: string }
-): Promise<{ userId: string; organizationId: string }> {
+): Promise<{ userId: string; thorOrganizationId: string }> {
   const actor = await sessions.getOidcActor(user).catch(() => null);
   if (actor?.issuer !== config.issuer || actor.clientId !== config.clientId || !positiveId(actor.sub)) {
     throw new ThorActorError(401);
@@ -33,5 +33,5 @@ export async function resolveThorActor(
   if (!identity.ok) throw new ThorActorError(identity.status === 404 ? 401 : 503);
   const thorUser: { sub?: unknown; organization_id?: unknown } | null = await identity.json();
   if (thorUser?.sub !== actor.sub || !positiveId(thorUser.organization_id)) throw new ThorActorError(503);
-  return { userId: actor.sub, organizationId: thorUser.organization_id };
+  return { userId: actor.sub, thorOrganizationId: thorUser.organization_id };
 }

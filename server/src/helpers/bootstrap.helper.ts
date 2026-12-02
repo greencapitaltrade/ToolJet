@@ -567,16 +567,12 @@ export function setSecurityHeaders(app: NestExpressApplication, configService: C
 
     const subPath = configService.get<string>('SUB_PATH');
     const borrower = parseBorrowerOnboardingConfig(configService.get<string>(BORROWER_ONBOARDING_ENV));
-    const cameraViewerPaths = new Set(
-      [configService.get<string>('TOOLJET_DEALER_CAMERA_VIEWER_URL'), borrower?.returnUrl].map((viewer) =>
-        cameraViewerPath(viewer, host, subPath)
-      )
-    );
+    const borrowerViewerPath = cameraViewerPath(borrower?.returnUrl, host, subPath);
 
     // Custom headers middleware
     app.use((req: Request, res: Response, next: NextFunction) => {
       // Keep the camera's opener only on its configured viewer and canonical request host.
-      if (req.method === 'GET' && cameraViewerPaths.has(req.path) && req.get('host') === host.host) {
+      if (req.method === 'GET' && req.path === borrowerViewerPath && req.get('host') === host.host) {
         res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
       }
       res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(self), microphone=(self)');

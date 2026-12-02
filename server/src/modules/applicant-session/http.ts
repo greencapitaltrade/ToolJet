@@ -17,8 +17,7 @@ export async function handleApplicantRequest<T extends ApplicantScope>(
   mediaType = 'application/json'
 ) {
   res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
-  const label = purpose === 'borrower' ? 'Borrower' : 'Dealer';
-  const failure = (status: number) => res.status(status).json({ error: `${label} onboarding request unavailable` });
+  const failure = (status: number) => res.status(status).json({ error: 'Borrower onboarding request unavailable' });
   if (!settings) return failure(404);
   if (
     req.get('origin') !== settings.origin ||

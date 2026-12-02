@@ -66,7 +66,8 @@ const AppLoginPage = () => {
       }
 
       // Fetch SSO configs for the workspace
-      const configs = await loginConfigsService.getOrganizationConfigs(config.organizationId);
+      const { organizationId: workspaceId } = config;
+      const configs = await loginConfigsService.getOrganizationConfigs(workspaceId);
       setSsoConfigs(configs);
 
       // Auto-SSO: if exactly one SSO is enabled, no form login, and auto-SSO is on → trigger it
@@ -75,7 +76,7 @@ const AppLoginPage = () => {
           ? configs?.automatic_sso_login
           : window.public_config?.AUTOMATIC_SSO_LOGIN === 'true';
 
-      if (shouldAttemptAutoSSO && !isConfiguredOidcEnabled(config.organizationId, configs)) {
+      if (shouldAttemptAutoSSO && !isConfiguredOidcEnabled(workspaceId, configs)) {
         const hasEnabledOidc = Array.isArray(configs?.openid)
           ? configs.openid.some((c) => c.enabled)
           : configs?.openid?.enabled;

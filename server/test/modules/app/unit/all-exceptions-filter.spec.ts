@@ -59,6 +59,20 @@ describe('AllExceptionsFilter logging', () => {
     expect(JSON.parse(lines[0])).toMatchObject({ method: 'GET', url: route, statusCode: 401, transactionId });
   });
 
+  it('redacts credentials when a retired sign-in callback reaches ToolJet', () => {
+    const route = '/tooljet/api/dealer-onboarding/viewer/callback';
+    const code = randomUUID();
+    const state = randomUUID();
+    const url = `${route}?code=${code}&state=${state}`;
+    const response = report(new NotFoundException(`Cannot GET ${url}`), url, {});
+
+    expect(response.status).toHaveBeenCalledWith(404);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toContain(code);
+    expect(lines[0]).not.toContain(state);
+    expect(JSON.parse(lines[0])).toMatchObject({ method: 'GET', url: route, statusCode: 404, transactionId });
+  });
+
   it('retains method, URL, status, correlation and exception diagnosis for ordinary failures', () => {
     const url = '/api/apps/example?view=summary';
     const cookie = randomUUID();
