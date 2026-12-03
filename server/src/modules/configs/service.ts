@@ -5,8 +5,6 @@ import { IConfigService } from './interfaces/IService';
 import { getMcpOAuthPublicConfig } from './mcp-oauth-public-config';
 import { InMemoryCacheService } from '@modules/inMemoryCache/in-memory-cache.service';
 import { getConfiguredOidcSettings } from '@modules/auth/oauth/configured-oidc.config';
-import { BORROWER_ONBOARDING_ENV } from '@modules/borrower-onboarding/relay';
-import { OIDC_REST_SOURCES_ENV, OIDC_THOR_ORIGIN_ENV } from '@modules/data-queries/oidc-rest';
 
 // Instance-wide (not per-user/per-org) settings + env vars. Concurrent calls (the bootstrap burst on
 // page load) share one lookup, which is dropped as soon as it settles: a setting saved through the API,
@@ -112,7 +110,7 @@ export class ConfigService implements IConfigService {
         (envVar) =>
           !envVar.startsWith('TOOLJET_DEALER_') &&
           !/^TOOLJET_OIDC_CLIENT_SECRET(?:_|$)/.test(envVar) &&
-          ![BORROWER_ONBOARDING_ENV, OIDC_REST_SOURCES_ENV, OIDC_THOR_ORIGIN_ENV].includes(envVar)
+          !['TOOLJET_BORROWER_ONBOARDING', 'TOOLJET_OIDC_REST_SOURCES', 'TOOLJET_OIDC_THOR_ORIGIN'].includes(envVar)
       );
 
     return whitelistedConfigVars;
