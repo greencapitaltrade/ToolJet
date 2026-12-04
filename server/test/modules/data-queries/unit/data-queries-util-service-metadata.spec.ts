@@ -5,7 +5,6 @@ import { ConfigService } from '@nestjs/config';
 import { AppEnvironmentUtilService } from '@modules/app-environments/util.service';
 import { DataSourcesUtilService } from '@modules/data-sources/util.service';
 import { PluginsServiceSelector } from '@modules/data-sources/services/plugin-selector.service';
-import { SessionUtilService } from '@modules/session/util.service';
 import type { User } from '@entities/user.entity';
 import type { App } from '@entities/app.entity';
 import type { Response } from 'express';
@@ -14,7 +13,6 @@ describe('DataQueriesUtilService.runQuery — isPublic/appName resolution', () =
   let service: DataQueriesUtilService;
   let runMock: jest.Mock;
   let parseSourceOptions: jest.Mock;
-  const getOidcActor = jest.fn();
 
   beforeEach(async () => {
     runMock = jest.fn().mockResolvedValue({ status: 'ok' });
@@ -36,7 +34,6 @@ describe('DataQueriesUtilService.runQuery — isPublic/appName resolution', () =
             resolveOAuthRedirectHost: jest.fn().mockResolvedValue('http://localhost'),
           },
         },
-        { provide: SessionUtilService, useValue: { getOidcActor } },
         {
           provide: PluginsServiceSelector,
           useValue: { getService: jest.fn().mockResolvedValue({ run: runMock }) },
@@ -71,43 +68,29 @@ describe('DataQueriesUtilService.runQuery — isPublic/appName resolution', () =
     expect(runArgs[4]).toMatchObject({ app: { id: 'app-1', isPublic: false } });
   });
 
-  it('validates a protected REST route against the saved template before in-place native option resolution', async () => {
+  it('runs a native REST query without using retired identity settings', async () => {
     const organizationId = '7cc73e0a-e785-4f25-9233-ce6049496ea4';
-    const origin = 'http://api.namespace.svc.cluster.local';
+    const origin = 'https://api.example.test';
     const sourceId = 'native-source';
     jest.replaceProperty(process, 'env', {
       ...process.env,
-      TOOLJET_EDITION: 'ce',
-      TOOLJET_HOST: 'https://workspace.example.test',
-      TOOLJET_OIDC_ISSUER: 'https://login.example.test/oidc',
-      TOOLJET_OIDC_CLIENT_ID: 'test-client',
-      TOOLJET_OIDC_CLIENT_SECRET: 'test-only',
-      TOOLJET_OIDC_WORKSPACE_ID: organizationId,
-      TOOLJET_OIDC_THOR_ORIGIN: 'http://identity.namespace.svc.cluster.local',
       TOOLJET_OIDC_REST_SOURCES: JSON.stringify({ [sourceId]: origin }),
     });
     parseSourceOptions.mockResolvedValue({ url: origin });
     const query = {
       dataSource: { id: sourceId, kind: 'restapi', organizationId, type: 'default', scope: 'global' },
       appVersion: { isPublic: false, branchId: null },
-      options: { method: 'get', url: '/v1/records/{{parameters.recordId}}/summary' },
+      options: { method: 'get', url: '/records/{{parameters.recordId}}' },
     };
     const user = { id: 'test-user', organizationId } as User;
     const app = { organizationId } as App;
     const response = { setHeader: jest.fn() } as unknown as Response;
 
-    await expect(
-      service.runQuery(
-        user,
-        query,
-        { '{{parameters.recordId}}': '123/different-route' },
-        response,
-        undefined,
-        'view',
-        app
-      )
-    ).rejects.toMatchObject({ data: { status: 400 } });
-    expect(getOidcActor).not.toHaveBeenCalled();
-    expect(runMock).not.toHaveBeenCalled();
+    await service.runQuery(user, query, { '{{parameters.recordId}}': '123' }, response, undefined, 'view', app);
+
+    expect(runMock).toHaveBeenCalledTimes(1);
+    const [sourceOptions, queryOptions] = runMock.mock.calls[0];
+    expect(sourceOptions).toMatchObject({ url: origin, headers: [['tj-x-forwarded-for']] });
+    expect(queryOptions).toMatchObject({ method: 'get', url: '/records/123' });
   });
 });

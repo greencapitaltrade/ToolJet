@@ -1,9 +1,9 @@
 import { getSubpath } from '@/_helpers/routes';
 
-export function isConfiguredOidcEnabled(organizationId, configs) {
+export function isConfiguredOidcEnabled(workspaceId, configs) {
   if (typeof configs?.configured_oidc_enabled === 'boolean') return configs.configured_oidc_enabled;
-  const workspaceId = window.public_config?.CONFIGURED_OIDC_WORKSPACE_ID;
-  return Boolean(workspaceId && (!organizationId || organizationId === workspaceId));
+  const configuredWorkspaceId = window.public_config?.CONFIGURED_OIDC_WORKSPACE_ID;
+  return Boolean(configuredWorkspaceId && (!workspaceId || workspaceId === configuredWorkspaceId));
 }
 
 export function startConfiguredOidc(redirectTo, workspaceId) {

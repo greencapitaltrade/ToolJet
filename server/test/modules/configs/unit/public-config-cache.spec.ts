@@ -48,13 +48,15 @@ describe('ConfigService.public_config cache', () => {
     process.env = {
       ...original,
       ALLOWED_CLIENT_CONFIG_VARS:
-        'LANGUAGE, TOOLJET_BORROWER_ONBOARDING, TOOLJET_DEALER_ONBOARDING, TOOLJET_DEALER_PARTICIPANT, TOOLJET_OIDC_REST_SOURCES, TOOLJET_OIDC_THOR_ORIGIN',
+        'LANGUAGE, TOOLJET_BORROWER_ONBOARDING, TOOLJET_DEALER_ONBOARDING, TOOLJET_DEALER_PARTICIPANT, TOOLJET_OIDC_REST_SOURCES, TOOLJET_OIDC_THOR_ORIGIN, TOOLJET_OIDC_CLIENT_SECRET, TOOLJET_OIDC_CLIENT_SECRET_SYNTHETIC',
       TOOLJET_BORROWER_ONBOARDING: '{"lspSecret":"synthetic-private-secret"}',
       TOOLJET_DEALER_ONBOARDING: '{"lspSecret":"synthetic-other-private-secret"}',
       TOOLJET_DEALER_PARTICIPANT: '{"lspSecret":"synthetic-participant-secret"}',
       TOOLJET_OIDC_REST_SOURCES: '{"synthetic-source-id":"http://target.namespace.svc.cluster.local"}',
       TOOLJET_OIDC_THOR_ORIGIN: 'http://identity.namespace.svc.cluster.local',
       LANGUAGE: 'en',
+      TOOLJET_OIDC_CLIENT_SECRET: 'fixture-legacy-oidc-secret',
+      TOOLJET_OIDC_CLIENT_SECRET_SYNTHETIC: 'fixture-managed-oidc-secret',
     };
     try {
       const config = await makeService(jest.fn().mockResolvedValue({})).public_config();
@@ -64,6 +66,8 @@ describe('ConfigService.public_config cache', () => {
       expect(config).not.toHaveProperty('TOOLJET_DEALER_PARTICIPANT');
       expect(config).not.toHaveProperty('TOOLJET_OIDC_REST_SOURCES');
       expect(config).not.toHaveProperty('TOOLJET_OIDC_THOR_ORIGIN');
+      expect(config).not.toHaveProperty('TOOLJET_OIDC_CLIENT_SECRET');
+      expect(config).not.toHaveProperty('TOOLJET_OIDC_CLIENT_SECRET_SYNTHETIC');
     } finally {
       process.env = original;
     }

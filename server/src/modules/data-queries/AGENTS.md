@@ -20,7 +20,6 @@ the right plugin, per-Environment credentials, and `{{ }}` templates before invo
 | `controller.ts` | CRUD + `POST :id/versions/:versionId/run/:environmentId` (RUN_EDITOR), `POST :id/run` (RUN_VIEWER, `QueryAuthGuard` allows unauthenticated on public apps + `AppScopedThrottlerGuard`), preview, list-tables, change data source |
 | `service.ts` | CRUD orchestration; `runQueryOnBuilder`/`runQueryForApp`/`preview` → `runAndGetResult` (wraps `QueryError` into `{status: 'failed'}`); `before/afterQuery*` hooks are CE no-ops for EE App History |
 | `util.service.ts` | `runQuery` core: env option resolution, `parseQueryOptions` template resolution (`{{constants.}}`/`{{secrets.}}`/`{{globals.server.}}` via `resolveConstants`), OAuth refresh + `needs_oauth` flow, `query_timeout` abort, REST cookie/XFF forwarding, audit-log locals |
-| `oidc-rest.ts` | Applies current OIDC identity to a server-configured native REST connection after the standard query permissions. |
 | `repository.ts` | `getAll`, `getAllWithPermissions`, `getOneById`, `getQueriesByVersionId`, `createOne`, `deleteDataQueryEvents`, `findPublicParentAppForModuleQuery` |
 | `ability/app/`, `ability/data-source/` | two CASL guard factories: app-scoped (incl. workflow variant) and global-data-source-scoped |
 | `guards/` | `query-auth.guard.ts` (public-app-aware JWT), `validate-query-app.guard.ts`, `validate-query-source.guard.ts` |
@@ -51,7 +50,6 @@ the right plugin, per-Environment credentials, and `{{ }}` templates before invo
 ## Invariants & gotchas
 
 - A Query belongs to an **App Version**, not an App — every CRUD route is version-scoped.
-- For a protected REST source, the native session stamp must match the active OIDC registration of the authenticated workspace. Disabling that registration invalidates the stamp for protected queries.
 - Query name unique per app version — enforced via `pg_advisory_xact_lock` in `assertUniqueQueryName`
   (service.ts), not a DB constraint; keep name changes inside `dbTransactionWrap`.
 - Create/update are blocked on promoted versions (`validateQueryActionsAgainstEnvironment`) — only the

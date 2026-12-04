@@ -16,7 +16,7 @@ NODE_ENV=production npm --prefix plugins run build
 cd server
 set -- \
   test/modules/auth/unit/configured-oidc.spec.ts \
-  test/modules/data-queries/unit/oidc-rest.spec.ts \
+  test/modules/data-queries/unit/data-queries-util-service-metadata.spec.ts \
   test/modules/migrations/unit/migration-authoring-rules.spec.ts \
   test/modules/session/unit/configured-oidc-actor.spec.ts
 if [ "$workspace_login" = true ]; then

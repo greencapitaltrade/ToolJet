@@ -50,13 +50,3 @@ Apply `new-output/baseline` to the rollback image and `new-output/candidate` to 
 Use existing active ToolJet accounts and workspace memberships. On first sign-in, a verified provider email must match an active workspace member. ToolJet then binds the account to the issuer and subject. For a member without a verified provider email, an operator can instead verify that user's issuer subject and pre-bind the existing ToolJet user by adding a row to `configured_oidc_identities` (`issuer`, `subject`, `user_id`). Subsequent sign-ins resolve this binding. Changing the provider email leaves the identity binding intact.
 
 For a server handler guarded by `JwtAuthGuard`, `SessionUtilService.getOidcActor` accepts the authenticated `@User()` principal in the configured workspace and returns the verified `{ issuer, sub, clientId }` from a session for the current OIDC client. A session without the client ID must sign in again. The private subject lookup verifies the user's current service and organization against the client registration. Provider tokens and the verified actor stay on the server.
-
-## Native REST connections
-
-Create a global REST API data source with the service's literal private origin as its base URL. Store service credentials in the data source's server-side options. Use ToolJet's existing data source permissions for people who author queries and its app grants for people who run the released app.
-
-- Set `TOOLJET_OIDC_THOR_ORIGIN` to the private Thor service origin.
-- Set `TOOLJET_OIDC_REST_SOURCES` to a JSON object mapping each installed data source UUID to its private service origin. Both settings accept Kubernetes service origins under `.svc.cluster.local`.
-- Save each native query with a fixed HTTP method and a root-relative path. Parameters may occupy individual path segments, such as `/v1/records/{{parameters.recordId}}`. Use the query's URL parameters tab for query-string fields.
-
-The REST connector resolves the current Thor subject server-side and sends the canonical IDs in `x-gct-user-id` and `x-gct-org-id` to the configured origin. It returns the normal query result and accepts service responses only from that origin.
