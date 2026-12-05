@@ -1,5 +1,8 @@
 FROM node:22.23.4 AS builder
 
+# CI can supply an anonymous npm proxy for package downloads.
+ARG NPM_CONFIG_REGISTRY
+
 # Fix for JS heap limit allocation issue
 ENV NODE_OPTIONS="--max-old-space-size=8096"
 
@@ -143,6 +146,7 @@ USER appuser
 
 WORKDIR /app
 # Dependencies for scripts outside nestjs
+ARG NPM_CONFIG_REGISTRY
 RUN npm install dotenv@10.0.0 joi@17.13.8
 
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "./server/entrypoint.sh"]

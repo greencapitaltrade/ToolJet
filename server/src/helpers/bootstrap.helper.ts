@@ -11,7 +11,7 @@ import { ILicenseUtilService } from '@modules/licensing/interfaces/IUtilService'
 import { getTooljetEdition } from '@helpers/utils.helper';
 import { resolveCodeModeIsolation } from '@helpers/code-mode-isolation.helper';
 import * as Sentry from '@sentry/nestjs';
-import { isLlmKeyRequest } from '@otel/sanitize';
+import { isConfiguredOidcRequest, isLlmKeyRequest } from '@otel/sanitize';
 import { DataSource } from 'typeorm';
 import { LoggerService } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
@@ -249,6 +249,7 @@ export function initSentry(logger: any, configService: ConfigService) {
       debug: !!configService.get<string>('SENTRY_DEBUG'),
       sendDefaultPii: true,
       beforeSend(event) {
+        if (isConfiguredOidcRequest(event.request?.url)) return null;
         if (isLlmKeyRequest(event.request?.url)) delete event.request.data;
         return event;
       },
@@ -621,7 +622,7 @@ export function setSecurityHeaders(app: NestExpressApplication, configService: C
     const subPath = configService.get<string>('SUB_PATH');
 
     // Custom headers middleware
-    app.use((req, res, next) => {
+    app.use((req: Request, res: Response, next: NextFunction) => {
       res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(self), microphone=(self)');
       res.setHeader('X-Powered-By', 'ToolJet');
 
