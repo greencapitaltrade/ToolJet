@@ -1,6 +1,6 @@
 import { TooljetDatabaseError } from '@modules/tooljet-db/types';
 import { ExceptionFilter, Catch, ArgumentsHost, HttpException, HttpStatus } from '@nestjs/common';
-import { isConfiguredOidcRequest, sanitizeOAuthUrl, sanitizeTraceObject } from '@otel/sanitize';
+import { isConfiguredOidcRequest, sanitizeOAuthUrl } from '@otel/sanitize';
 import { SentryExceptionCaptured } from '@sentry/nestjs';
 import type { Request, Response } from 'express';
 import { Logger } from 'nestjs-pino';
@@ -64,7 +64,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       }
 
       this.logger.error(
-        { ...logContext, statusCode: errorResponse.status, ...(sensitiveRequest ? {} : { headers: sanitizeTraceObject(request.headers), exception }) },
+        { ...logContext, statusCode: errorResponse.status, ...(sensitiveRequest ? {} : { exception }) },
         sensitiveRequest ? 'Request failed' : exception.stack,
         AllExceptionsFilter.name
       );
