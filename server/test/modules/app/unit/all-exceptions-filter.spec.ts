@@ -59,8 +59,8 @@ describe('AllExceptionsFilter logging', () => {
     expect(JSON.parse(lines[0])).toMatchObject({ method: 'GET', url: route, statusCode: 401, transactionId });
   });
 
-  it('redacts credentials when a retired sign-in callback reaches ToolJet', () => {
-    const route = '/tooljet/api/dealer-onboarding/viewer/callback';
+  it('redacts credentials when an unknown route receives OAuth credentials', () => {
+    const route = '/tooljet/api/unknown/callback';
     const code = randomUUID();
     const state = randomUUID();
     const url = `${route}?code=${code}&state=${state}`;
@@ -76,11 +76,20 @@ describe('AllExceptionsFilter logging', () => {
   it('retains method, URL, status, correlation and exception diagnosis for ordinary failures', () => {
     const url = '/api/apps/example?view=summary';
     const cookie = randomUUID();
-    const response = report(new NotFoundException('Application not found'), url, { cookie });
+    const customHeader = randomUUID();
+    const referer = randomUUID();
+    const response = report(new NotFoundException('Application not found'), url, {
+      cookie,
+      'x-custom-access': customHeader,
+      referer: `https://tooljet.example/api/source/${referer}`,
+    });
 
     expect(response.status).toHaveBeenCalledWith(404);
     expect(lines.length).toBe(1);
-    expect(lines[0].includes(cookie)).toBe(false);
+    expect(lines[0]).not.toContain(cookie);
+    expect(lines[0]).not.toContain(customHeader);
+    expect(lines[0]).not.toContain(referer);
+    expect(JSON.parse(lines[0])).not.toHaveProperty('headers');
     expect(JSON.parse(lines[0])).toMatchObject({
       method: 'GET',
       url,

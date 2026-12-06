@@ -1,6 +1,6 @@
 /** @group database */
 import type { QueryRunner } from 'typeorm';
-import { CreateDatasourceGroupPermission1680152466161 } from '../../../../migrations/1680152466161-CreateDatasourceGroupPermission';
+import { CreateDatasourceGroupPermission1680152466161 } from '../../../../migrations/schema/1680152466161-CreateDatasourceGroupPermission';
 
 function mockQueryRunner(tables: string[], retired: boolean) {
   const runner = {

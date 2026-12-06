@@ -4,6 +4,8 @@ import { Injectable } from '@nestjs/common';
 import { IConfigService } from './interfaces/IService';
 import { getMcpOAuthPublicConfig } from './mcp-oauth-public-config';
 import { InMemoryCacheService } from '@modules/inMemoryCache/in-memory-cache.service';
+import { resolveCodeModeIsolation } from '@helpers/code-mode-isolation.helper';
+import { isServerManagedMigrationMode } from '../../migration-helpers/migration-mode';
 import { getConfiguredOidcSettings } from '@modules/auth/oauth/configured-oidc.config';
 
 // Instance-wide (not per-user/per-org) settings + env vars. Concurrent calls (the bootstrap burst on
@@ -57,6 +59,13 @@ export class ConfigService implements IConfigService {
       publicConfigVars.ENABLE_MARKETPLACE_DEV_MODE = process.env.ENABLE_MARKETPLACE_DEV_MODE || 'false';
     }
 
+    // Always sent, resolved: the browser never sees a raw value it would have to guess about.
+    const isolation = resolveCodeModeIsolation(process.env);
+    publicConfigVars.CODE_MODE_ISOLATION = isolation.mode;
+    publicConfigVars.CODE_MODE_STRICT_BINDINGS = isolation.strictBindings ? 'true' : 'false';
+    // Blocking mode migrates before boot, so the migration banner never needs to ask.
+    publicConfigVars.MIGRATION_ASYNC = String(isServerManagedMigrationMode());
+
     const configuredOidcWorkspaceId = getConfiguredOidcSettings()?.workspaceId;
     return {
       ...publicConfigVars,
@@ -85,6 +94,11 @@ export class ConfigService implements IConfigService {
       'ENABLE_OTEL_FRONTEND',
       'OTEL_FRONTEND_FLUSH_INTERVAL_SECONDS',
       'TOOLJET_DB_DISABLE_BUILDER_EDIT',
+      // ESM CDN the editor's in-browser build fetches packages from (default esm.sh); set a mirror when offline.
+      'CODE_MODE_CDN_URL',
+      'CODE_MODE_ISOLATION',
+      'CODE_MODE_SANDBOX_URL',
+      'CODE_MODE_STRICT_BINDINGS',
     ];
   }
 
@@ -106,12 +120,7 @@ export class ConfigService implements IConfigService {
   private fetchAllowedConfigFromEnv() {
     const whitelistedConfigVars = process.env.ALLOWED_CLIENT_CONFIG_VARS.split(',')
       .map((envVar) => envVar.trim())
-      .filter(
-        (envVar) =>
-          !envVar.startsWith('TOOLJET_DEALER_') &&
-          !/^TOOLJET_OIDC_CLIENT_SECRET(?:_|$)/.test(envVar) &&
-          !['TOOLJET_BORROWER_ONBOARDING', 'TOOLJET_OIDC_REST_SOURCES', 'TOOLJET_OIDC_THOR_ORIGIN'].includes(envVar)
-      );
+      .filter((envVar) => !/^TOOLJET_OIDC_CLIENT_SECRET(?:_|$)/.test(envVar));
 
     return whitelistedConfigVars;
   }

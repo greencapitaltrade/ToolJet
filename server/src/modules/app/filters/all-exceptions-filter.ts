@@ -28,10 +28,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
     const url = request.originalUrl || request.url;
-    const oidc = isConfiguredOidcRequest(url);
+    const sanitizedUrl = sanitizeOAuthUrl(url);
+    const sensitiveRequest = isConfiguredOidcRequest(url) || sanitizedUrl !== url;
     const logContext = {
       method: request.method,
-      url: sanitizeOAuthUrl(url),
+      url: sanitizedUrl,
       transactionId: response.locals?.tj_transactionId,
     };
 
@@ -49,6 +50,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
       // AppValidationException: clients (e.g. the MCP) need the full problem list.
       const validationIssues = Array.isArray(exception?.response?.issues) ? exception.response.issues : undefined;
       const validationWarnings = Array.isArray(exception?.response?.warnings) ? exception.response.warnings : [];
+      // A machine-readable reason a client can act on, when the exception carries one.
+      const reason = typeof exception?.response?.reason === 'string' ? exception.response.reason : undefined;
 
       if (exception instanceof HttpException) {
         errorResponse = { status: exception.getStatus(), message };
@@ -61,8 +64,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
       }
 
       this.logger.error(
-        { ...logContext, statusCode: errorResponse.status, ...(oidc ? {} : { exception }) },
-        oidc ? 'Configured OIDC request failed' : exception.stack,
+        { ...logContext, statusCode: errorResponse.status, ...(sensitiveRequest ? {} : { exception }) },
+        sensitiveRequest ? 'Request failed' : exception.stack,
         AllExceptionsFilter.name
       );
 
@@ -75,10 +78,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
         ...(statement && { statement }),
         ...(organizationSlug && { organizationSlug }),
         ...(validationIssues && { issues: validationIssues, warnings: validationWarnings }),
+        // AI parallel-run refusal: app of the running action
+        ...(exception?.runningApp && { runningApp: exception.runningApp }),
+        ...(reason && { reason }),
       });
     } catch (error) {
-      if (oidc) {
-        this.logger.error(logContext, 'Error while processing a configured OIDC exception', AllExceptionsFilter.name);
+      if (sensitiveRequest) {
+        this.logger.error(logContext, 'Error while processing a sensitive request', AllExceptionsFilter.name);
       } else {
         this.logger.error('Error while processing uncaught exception', (error as Error).stack);
       }
