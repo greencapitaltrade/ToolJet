@@ -36,12 +36,11 @@ ENV NODE_ENV=production
 
 # Build server
 COPY ./server/package.json ./server/package-lock.json ./server/
-RUN npm --prefix server install
+RUN npm --prefix server ci --include=dev
 COPY ./server/ ./server/
 RUN node server/scripts/compress-templates.js
-RUN npm install -g @nestjs/cli
-RUN npm install -g copyfiles
 RUN npm --prefix server run build
+RUN npm --prefix server prune --omit=dev
 
 # Built-in component packs: each pack in packs/builtin.json is built with the custom component CLI (cli/) into
 # server/builtin-packs, which the server serves to every workspace like native widgets.
