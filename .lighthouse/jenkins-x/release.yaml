@@ -58,7 +58,7 @@ spec:
               script: |
                 #!/bin/sh
                 set -eu
-                test "$PULL_BASE_REF" = release/staging-container
+                test "$PULL_BASE_REF" = main
                 case "$REPO_URL" in
                   https://github.com/greencapitaltrade/ToolJet|https://github.com/greencapitaltrade/ToolJet.git) ;;
                   *) echo 'Unexpected checkout repository' >&2; exit 1 ;;

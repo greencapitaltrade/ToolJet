@@ -15,4 +15,4 @@ spec:
       context: release
       source: release.yaml
       branches:
-        - '^release/staging-container$'
+        - '^main$'
