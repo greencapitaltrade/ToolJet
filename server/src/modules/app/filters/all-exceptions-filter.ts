@@ -1,6 +1,8 @@
 import { TooljetDatabaseError } from '@modules/tooljet-db/types';
 import { ExceptionFilter, Catch, ArgumentsHost, HttpException, HttpStatus } from '@nestjs/common';
+import { isConfiguredOidcRequest, sanitizeOAuthUrl } from '@otel/sanitize';
 import { SentryExceptionCaptured } from '@sentry/nestjs';
+import type { Request, Response } from 'express';
 import { Logger } from 'nestjs-pino';
 import { QueryFailedError } from 'typeorm';
 
@@ -22,21 +24,19 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
   @SentryExceptionCaptured()
   catch(exception: any, host: ArgumentsHost) {
+    const ctx = host.switchToHttp();
+    const response = ctx.getResponse<Response>();
+    const request = ctx.getRequest<Request>();
+    const url = request.originalUrl || request.url;
+    const sanitizedUrl = sanitizeOAuthUrl(url);
+    const sensitiveRequest = isConfiguredOidcRequest(url) || sanitizedUrl !== url;
+    const logContext = {
+      method: request.method,
+      url: sanitizedUrl,
+      transactionId: response.locals?.tj_transactionId,
+    };
+
     try {
-      const ctx = host.switchToHttp();
-      const response = ctx.getResponse();
-      const request = ctx.getRequest();
-
-      this.logger.error(
-        {
-          method: request.method,
-          url: request.url,
-          headers: request.headers,
-          exception,
-        },
-        exception.stack
-      );
-
       const INVITE_EXPIRY_MESSAGES = ['WORKSPACE_INVITE_LINK_EXPIRED', 'INVITATION_LINK_EXPIRED'];
       let errorResponse: ErrorResponse;
       const message = exception?.response?.message || exception.message;
@@ -63,6 +63,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
         errorResponse = { message, status: HttpStatus.INTERNAL_SERVER_ERROR };
       }
 
+      this.logger.error(
+        { ...logContext, statusCode: errorResponse.status, ...(sensitiveRequest ? {} : { exception }) },
+        sensitiveRequest ? 'Request failed' : exception.stack,
+        AllExceptionsFilter.name
+      );
+
       response.status(errorResponse.status).json({
         statusCode: errorResponse.status,
         timestamp: new Date().toISOString(),
@@ -77,7 +83,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
         ...(reason && { reason }),
       });
     } catch (error) {
-      this.logger.error('Error while processing uncaught exception', (error as any).stack);
+      if (sensitiveRequest) {
+        this.logger.error(logContext, 'Error while processing a sensitive request', AllExceptionsFilter.name);
+      } else {
+        this.logger.error('Error while processing uncaught exception', (error as Error).stack);
+      }
     }
   }
 

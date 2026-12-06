@@ -6,6 +6,7 @@ import { getMcpOAuthPublicConfig } from './mcp-oauth-public-config';
 import { InMemoryCacheService } from '@modules/inMemoryCache/in-memory-cache.service';
 import { resolveCodeModeIsolation } from '@helpers/code-mode-isolation.helper';
 import { isServerManagedMigrationMode } from '../../migration-helpers/migration-mode';
+import { getConfiguredOidcSettings } from '@modules/auth/oauth/configured-oidc.config';
 
 // Instance-wide (not per-user/per-org) settings + env vars. Concurrent calls (the bootstrap burst on
 // page load) share one lookup, which is dropped as soon as it settles: a setting saved through the API,
@@ -65,7 +66,12 @@ export class ConfigService implements IConfigService {
     // Blocking mode migrates before boot, so the migration banner never needs to ask.
     publicConfigVars.MIGRATION_ASYNC = String(isServerManagedMigrationMode());
 
-    return { ...publicConfigVars, ...getMcpOAuthPublicConfig(process.env) };
+    const configuredOidcWorkspaceId = getConfiguredOidcSettings()?.workspaceId;
+    return {
+      ...publicConfigVars,
+      ...getMcpOAuthPublicConfig(process.env),
+      ...(configuredOidcWorkspaceId && { CONFIGURED_OIDC_WORKSPACE_ID: configuredOidcWorkspaceId }),
+    };
   }
 
   private fetchDefaultConfig() {
@@ -112,7 +118,9 @@ export class ConfigService implements IConfigService {
   }
 
   private fetchAllowedConfigFromEnv() {
-    const whitelistedConfigVars = process.env.ALLOWED_CLIENT_CONFIG_VARS.split(',').map((envVar) => envVar.trim());
+    const whitelistedConfigVars = process.env.ALLOWED_CLIENT_CONFIG_VARS.split(',')
+      .map((envVar) => envVar.trim())
+      .filter((envVar) => !/^TOOLJET_OIDC_CLIENT_SECRET(?:_|$)/.test(envVar));
 
     return whitelistedConfigVars;
   }

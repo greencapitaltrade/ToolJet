@@ -1,4 +1,9 @@
-import { sanitizeTraceObject as sanitizeObject } from './sanitize';
+import {
+  isLlmKeyRequest,
+  isConfiguredOidcRequest,
+  isSavedQueryRun,
+  sanitizeTraceObject as sanitizeObject,
+} from './sanitize';
 import { CompositePropagator, W3CTraceContextPropagator, W3CBaggagePropagator } from '@opentelemetry/core';
 import { getWorkspaceLabel, getWorkspaceNameLabel } from './org-plan-cache';
 import {
@@ -84,17 +89,29 @@ function createSDK(): NodeSDK {
       new HttpInstrumentation({
         ignoreIncomingRequestHook: (request: any) => {
           const url = request.url || '';
-          return url.includes('/api/health') || url.includes('/api/mcp-oauth/');
+          return (
+            url.includes('/api/health') ||
+            url.includes('/api/mcp-oauth/') ||
+            isConfiguredOidcRequest(url)
+          );
         },
       }),
       new ExpressInstrumentation({
         requestHook: (span: Span, { request }) => {
           const path = request.route?.path || request.path || '';
-          if (path.includes('/mcp-oauth/')) return;
+          if (
+            path.includes('/mcp-oauth/') ||
+            isConfiguredOidcRequest(request.originalUrl || path)
+          ) {
+            return;
+          }
           if (path.startsWith('/api/') && path !== '/api/health') {
             span.updateName(`${request.method} ${path}`);
             span.setAttribute('http.route', path);
             span.setAttribute('http.method', request.method);
+
+            // Viewer query parameters can include private operation data in serialized JSON.
+            if (isSavedQueryRun(request.originalUrl || path)) return;
 
             if (request.params && Object.keys(request.params).length > 0) {
               span.setAttribute('http.params', JSON.stringify(sanitizeObject(request.params)));
@@ -104,7 +121,11 @@ function createSDK(): NodeSDK {
               span.setAttribute('http.query', JSON.stringify(sanitizeObject(request.query)));
             }
 
-            if (request.body && Object.keys(request.body).length > 0) {
+            if (
+              !isLlmKeyRequest(request.originalUrl || request.url) &&
+              request.body &&
+              Object.keys(request.body).length > 0
+            ) {
               span.setAttribute('http.body', JSON.stringify(sanitizeObject(request.body)));
             }
           }
@@ -514,6 +535,8 @@ export const startOpenTelemetry = async (): Promise<void> => {
     // Initialize audit log metrics
     const { initializeAuditLogMetrics } = await import('./audit-metrics');
     initializeAuditLogMetrics();
+    const { initializeQueryCacheMetrics } = await import('./query-cache-metrics');
+    initializeQueryCacheMetrics();
     // Start proactive cleanup interval
     cleanupInterval = setInterval(cleanupInactiveUsers, CLEANUP_INTERVAL_MS);
 

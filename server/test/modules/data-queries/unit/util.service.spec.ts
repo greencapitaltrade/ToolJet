@@ -101,6 +101,18 @@ describe('DataQueriesUtilService', () => {
       });
     });
 
+    it('preserves literal replacement tokens in an inline JSON body', async () => {
+      const input = { address: "Park $$ Plaza, $& Lane, $' Tower" };
+      const object = { raw_body: '{"input":{{parameters.requestData}}}' };
+      const result = await service.parseQueryOptions(
+        object,
+        { '{{parameters.requestData}}': JSON.stringify(input) },
+        'org-id'
+      );
+
+      expect(JSON.parse(result['raw_body'])).toEqual({ input });
+    });
+
     it('should replace newlines with spaces', async () => {
       const object = {
         key: 'Hello\nWorld',

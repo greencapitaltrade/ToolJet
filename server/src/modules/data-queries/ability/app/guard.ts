@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ExecutionContext, Injectable } from '@nestjs/common';
 import { FeatureAbilityFactory } from '.';
 import { AbilityGuard } from '@modules/app/guards/ability.guard';
 import { MODULES } from '@modules/app/constants/modules';
@@ -16,9 +16,8 @@ export class FeatureAbilityGuard extends AbilityGuard {
     return App;
   }
 
-  private getAppResourceType(): MODULES {
-    const appResource: App = this.getResourceObject();
-    switch (appResource.type) {
+  private getAppResourceType(appResource?: App): MODULES {
+    switch (appResource?.type) {
       case APP_TYPES.MODULE:
         return MODULES.MODULES;
       case APP_TYPES.WORKFLOW:
@@ -27,8 +26,8 @@ export class FeatureAbilityGuard extends AbilityGuard {
         return MODULES.APP;
     }
   }
-  protected getResource(): ResourceDetails | ResourceDetails[] {
-    const appResource: MODULES = this.getAppResourceType();
+  protected getResource(request: { tj_app?: App }): ResourceDetails | ResourceDetails[] {
+    const appResource = this.getAppResourceType(request.tj_app);
     return [
       {
         resourceType: appResource,
@@ -41,5 +40,13 @@ export class FeatureAbilityGuard extends AbilityGuard {
 
   protected forwardAbility(): boolean {
     return true;
+  }
+
+  // The data source guard runs next and overwrites tj_ability; keep the app's own decision.
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const allowed = await super.canActivate(context);
+    const request = context.switchToHttp().getRequest();
+    request.tj_app_ability = request.tj_ability;
+    return allowed;
   }
 }

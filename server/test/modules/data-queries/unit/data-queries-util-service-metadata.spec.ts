@@ -5,13 +5,18 @@ import { ConfigService } from '@nestjs/config';
 import { AppEnvironmentUtilService } from '@modules/app-environments/util.service';
 import { DataSourcesUtilService } from '@modules/data-sources/util.service';
 import { PluginsServiceSelector } from '@modules/data-sources/services/plugin-selector.service';
+import type { User } from '@entities/user.entity';
+import type { App } from '@entities/app.entity';
+import type { Response } from 'express';
 
 describe('DataQueriesUtilService.runQuery — isPublic/appName resolution', () => {
   let service: DataQueriesUtilService;
   let runMock: jest.Mock;
+  let parseSourceOptions: jest.Mock;
 
   beforeEach(async () => {
     runMock = jest.fn().mockResolvedValue({ status: 'ok' });
+    parseSourceOptions = jest.fn().mockResolvedValue({});
 
     const module = await Test.createTestingModule({
       providers: [
@@ -25,7 +30,7 @@ describe('DataQueriesUtilService.runQuery — isPublic/appName resolution', () =
         {
           provide: DataSourcesUtilService,
           useValue: {
-            parseSourceOptions: jest.fn().mockResolvedValue({}),
+            parseSourceOptions,
             resolveOAuthRedirectHost: jest.fn().mockResolvedValue('http://localhost'),
           },
         },
@@ -37,8 +42,9 @@ describe('DataQueriesUtilService.runQuery — isPublic/appName resolution', () =
     }).compile();
 
     service = module.get(DataQueriesUtilService);
-    jest.spyOn(service as any, 'parseQueryOptions').mockResolvedValue({});
   });
+
+  afterEach(() => jest.restoreAllMocks());
 
   it('should use the app_versions row (not the raw App) for isPublic on a workflow', async () => {
     const appToUse = {
@@ -51,6 +57,7 @@ describe('DataQueriesUtilService.runQuery — isPublic/appName resolution', () =
     const dataQuery = {
       dataSource: { id: 'ds-1', kind: 'other', pluginId: 'plugin-1', options: {} },
       appVersion: { isPublic: false, appName: 'New Name', branchId: null },
+      options: {},
     } as any;
     const response = { cookie: jest.fn(), setHeader: jest.fn() } as any;
 
@@ -59,5 +66,31 @@ describe('DataQueriesUtilService.runQuery — isPublic/appName resolution', () =
     expect(runMock).toHaveBeenCalled();
     const runArgs = runMock.mock.calls[0];
     expect(runArgs[4]).toMatchObject({ app: { id: 'app-1', isPublic: false } });
+  });
+
+  it('runs a native REST query without using retired identity settings', async () => {
+    const organizationId = '7cc73e0a-e785-4f25-9233-ce6049496ea4';
+    const origin = 'https://api.example.test';
+    const sourceId = 'native-source';
+    jest.replaceProperty(process, 'env', {
+      ...process.env,
+      TOOLJET_OIDC_REST_SOURCES: JSON.stringify({ [sourceId]: origin }),
+    });
+    parseSourceOptions.mockResolvedValue({ url: origin });
+    const query = {
+      dataSource: { id: sourceId, kind: 'restapi', organizationId, type: 'default', scope: 'global' },
+      appVersion: { isPublic: false, branchId: null },
+      options: { method: 'get', url: '/records/{{parameters.recordId}}' },
+    };
+    const user = { id: 'test-user', organizationId } as User;
+    const app = { organizationId } as App;
+    const response = { setHeader: jest.fn() } as unknown as Response;
+
+    await service.runQuery(user, query, { '{{parameters.recordId}}': '123' }, response, undefined, 'view', app);
+
+    expect(runMock).toHaveBeenCalledTimes(1);
+    const [sourceOptions, queryOptions] = runMock.mock.calls[0];
+    expect(sourceOptions).toMatchObject({ url: origin, headers: [['tj-x-forwarded-for']] });
+    expect(queryOptions).toMatchObject({ method: 'get', url: '/records/123' });
   });
 });
