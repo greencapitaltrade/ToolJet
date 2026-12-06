@@ -114,7 +114,7 @@ describe('Configured CE OIDC', () => {
     expect(challenges.createSSOResponse).toHaveBeenCalledTimes(1);
   });
 
-  it('consumes browser state once and stamps only provider-verified identity into the native session', async () => {
+  it('consumes browser state once and uses the verified issuer and subject for sign-in', async () => {
     const { service, client, request, response, consume, establishSession } = prepareService();
 
     await expect(service.complete(request as never, response as never)).resolves.toBe('/applications/portfolio');
@@ -128,7 +128,7 @@ describe('Configured CE OIDC', () => {
     expect(establishSession).toHaveBeenCalledWith(
       response,
       workspaceId,
-      { issuer, sub: '123', clientId: environment.TOOLJET_OIDC_CLIENT_ID },
+      { issuer, sub: '123' },
       undefined
     );
 
@@ -180,7 +180,7 @@ describe('Configured CE OIDC', () => {
     expect(callbackPod.establishSession).toHaveBeenCalledWith(
       callbackPod.response,
       otherWorkspace,
-      { issuer, sub: '123', clientId: 'other-client', revision },
+      { issuer, sub: '123' },
       undefined
     );
     registration.enabled = false;
@@ -242,7 +242,7 @@ describe('Configured CE OIDC', () => {
 
   it('uses an existing issuer/subject binding even if the provider email changes', async () => {
     const { service, workspace, user, manager, sessions } = prepareAccount('tooljet-user');
-    const identity = { issuer, sub: '123', clientId: environment.TOOLJET_OIDC_CLIENT_ID };
+    const identity = { issuer, sub: '123' };
 
     await service.establishSession(null, workspaceId, identity, 'changed@example.test');
 
@@ -253,19 +253,7 @@ describe('Configured CE OIDC', () => {
         organizationUsers: { organizationId: workspaceId, status: 'active' },
       },
     });
-    expect(sessions.generateLoginResultPayload).toHaveBeenCalledWith(
-      null,
-      user,
-      workspace,
-      true,
-      false,
-      undefined,
-      manager,
-      undefined,
-      undefined,
-      false,
-      identity
-    );
+    expect(sessions.generateLoginResultPayload).toHaveBeenCalledWith(null, user, workspace, true, false, undefined, manager);
   });
 
   it('rejects a new subject colliding with an existing account binding without starting a session', async () => {
@@ -276,7 +264,7 @@ describe('Configured CE OIDC', () => {
       service.establishSession(
         null,
         workspaceId,
-        { issuer, sub: 'another-subject', clientId: environment.TOOLJET_OIDC_CLIENT_ID },
+        { issuer, sub: 'another-subject' },
         'user@example.test'
       )
     ).rejects.toThrow(UnauthorizedException);

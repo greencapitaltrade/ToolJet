@@ -1,7 +1,5 @@
 import { validate as isUuid } from 'uuid';
 
-export type OidcIdentity = { issuer: string; sub: string; clientId: string; revision?: string };
-
 export type ConfiguredOidcSettings = {
   issuer: string;
   clientId: string;

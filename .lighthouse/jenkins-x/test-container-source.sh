@@ -22,8 +22,7 @@ set -- \
   test/modules/data-queries/unit/util.service.spec.ts \
   test/modules/migrations/unit/migration-lint.spec.ts \
   test/modules/migrations/unit/legacy-datasource-permissions.spec.ts \
-  test/modules/personal-access-tokens/unit/pat-scopes.spec.ts \
-  test/modules/session/unit/configured-oidc-actor.spec.ts
+  test/modules/personal-access-tokens/unit/pat-scopes.spec.ts
 if [ "$workspace_login" = true ]; then
   set -- "$@" \
     test/modules/auth/unit/configured-oidc-config.spec.ts \

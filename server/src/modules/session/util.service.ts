@@ -39,8 +39,6 @@ import { EncryptionService } from '@modules/encryption/service';
 import { OnboardingStatus } from '@modules/onboarding/constants';
 import { RequestContext } from '@modules/request-context/service';
 import { SessionType } from '@modules/external-apis/constants';
-import type { OidcIdentity } from '@modules/auth/oauth/configured-oidc.config';
-import { resolveWorkspaceOidc } from '@modules/auth/oauth/configured-oidc.workspace-settings';
 
 @Injectable()
 export class SessionUtilService {
@@ -99,8 +97,7 @@ export class SessionUtilService {
     manager?: EntityManager,
     invitedOrganizationId?: string,
     extraData?: any,
-    isPatLogin?: boolean,
-    oidcIdentity?: OidcIdentity
+    isPatLogin?: boolean
   ): Promise<any> {
     return await dbTransactionWrap(async (manager: EntityManager) => {
       const request = RequestContext?.currentContext?.req;
@@ -120,7 +117,6 @@ export class SessionUtilService {
           user.passwordExpiry
         );
         sessionId = session.id;
-        if (oidcIdentity) await manager.update(UserSessions, { id: session.id }, { oidcIdentity });
       }
 
       // Only actual login callers set this marker; workspace switching never invents new proof.
@@ -222,37 +218,6 @@ export class SessionUtilService {
 
       return decamelizeKeys(responsePayload);
     }, manager);
-  }
-
-  async getOidcActor(user: Pick<User, 'id' | 'sessionId' | 'organizationId'>): Promise<OidcIdentity> {
-    if (!user?.id || !user.sessionId || !user.organizationId) {
-      throw new UnauthorizedException();
-    }
-    const settings = await resolveWorkspaceOidc(user.organizationId);
-    if (!settings) {
-      throw new UnauthorizedException();
-    }
-    const session = await dbTransactionWrap((manager: EntityManager) =>
-      manager.findOne(UserSessions, {
-        where: {
-          id: user.sessionId,
-          userId: user.id,
-          sessionType: SessionType.USER,
-          expiry: MoreThanOrEqual(new Date()),
-        },
-        select: { oidcIdentity: true },
-      })
-    );
-    const identity = session?.oidcIdentity;
-    if (
-      identity?.issuer !== settings.issuer ||
-      identity.clientId !== settings.clientId ||
-      identity.revision !== settings.revision ||
-      !identity.sub
-    ) {
-      throw new UnauthorizedException();
-    }
-    return { issuer: identity.issuer, sub: identity.sub, clientId: identity.clientId };
   }
 
   async getPermissionDataToAuthorize(

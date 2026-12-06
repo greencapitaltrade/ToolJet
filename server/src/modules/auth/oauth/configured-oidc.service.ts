@@ -18,7 +18,6 @@ import {
   getConfiguredOidcLocation,
   isHttpsUrl,
   type ConfiguredOidcSettings,
-  type OidcIdentity,
 } from './configured-oidc.config';
 import { resolveWorkspaceOidc, workspaceOidcReturnPath } from './configured-oidc.workspace-settings';
 
@@ -96,17 +95,7 @@ export class ConfiguredOidcService {
       if (!active || active.revision !== settings.revision) {
         throw new UnauthorizedException();
       }
-      await this.establishSession(
-        response,
-        settings.workspaceId,
-        {
-          issuer: claims.iss,
-          sub: claims.sub,
-          clientId: settings.clientId,
-          ...(settings.revision && { revision: settings.revision }),
-        },
-        email
-      );
+      await this.establishSession(response, settings.workspaceId, { issuer: claims.iss, sub: claims.sub }, email);
       return returnTo;
     } catch {
       // Provider callback errors may include the code or token response.
@@ -114,7 +103,7 @@ export class ConfiguredOidcService {
     }
   }
 
-  async establishSession(response: Response, workspaceId: string, identity: OidcIdentity, email?: string) {
+  async establishSession(response: Response, workspaceId: string, identity: { issuer: string; sub: string }, email?: string) {
     await dbTransactionWrap(async (manager: EntityManager) => {
       const workspace = await this.sessions.findOrganization(workspaceId, manager);
       const bindings = await manager.query<{ user_id: string }[]>(
@@ -145,19 +134,7 @@ export class ConfiguredOidcService {
         if (binding?.user_id !== user.id) throw new UnauthorizedException();
       }
 
-      await this.sessions.generateLoginResultPayload(
-        response,
-        user,
-        workspace,
-        true,
-        false,
-        undefined,
-        manager,
-        undefined,
-        undefined,
-        false,
-        identity
-      );
+      await this.sessions.generateLoginResultPayload(response, user, workspace, true, false, undefined, manager);
     });
   }
 

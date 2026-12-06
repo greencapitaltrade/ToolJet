@@ -28,14 +28,14 @@ Set `TOOLJET_OIDC_CONNECTORS` to a JSON object keyed by the ToolJet workspace UU
 }
 ```
 
-Provision one registration per workspace and use a distinct issuer/client pair for each. The workspace administrator can review the issuer, client ID and callback and enable the registration in **Workspace Settings → Workspace Login → OpenID Connect**. The server resolves the operator-provisioned credentials. Start requests include `workspaceId` from the selected workspace or saved app; the shared callback reads the workspace and activation revision from the persisted challenge. Disabling a managed registration also blocks its protected REST actor resolution.
+Provision one registration per workspace and use a distinct issuer/client pair for each. The workspace administrator can review the issuer, client ID and callback and enable the registration in **Workspace Settings → Workspace Login → OpenID Connect**. The server resolves the operator-provisioned credentials. Start requests include `workspaceId` from the selected workspace or saved app; the shared callback reads the workspace and activation revision from the persisted challenge.
 
 ### Rolling upgrade
 
 1. Apply the additive workspace settings migration before starting the new image. Keep the legacy variables during migration and binary rollback.
-2. Mirror the existing registration exactly if enabling Settings management for the legacy workspace. Its cached launch URL, challenge format and session stamp remain compatible. Invalid or conflicting managed configuration prevents server startup. Keep `TOOLJET_OIDC_WORKSPACE_SETTINGS_ENABLED` off until every replica has the new image and the same registrations.
-3. Open workspace Settings writes with `TOOLJET_OIDC_WORKSPACE_SETTINGS_ENABLED=true`. Enable a new registration from its workspace only after every Thor and ToolJet replica can read its registration. Exercise start and callback on separate replicas and verify a private saved query. A workspace without a provisioned connector keeps its existing login methods.
-4. **Restore deployment default** clears the workspace selection. The legacy workspace resumes using its original registration. A managed-only workspace returns to its existing login methods, with pending managed challenges and session proofs invalidated. Freezing Settings writes preserves stored selections. Restore the legacy default and withdraw additional workspace flows before using a binary that only reads the original registration.
+2. Mirror the existing registration exactly if enabling Settings management for the legacy workspace. Its cached launch URL and challenge format remain compatible. Invalid or conflicting managed configuration prevents server startup. Keep `TOOLJET_OIDC_WORKSPACE_SETTINGS_ENABLED` off until every replica has the new image and the same registrations.
+3. Open workspace Settings writes with `TOOLJET_OIDC_WORKSPACE_SETTINGS_ENABLED=true`. Enable a new registration from its workspace only after every Thor and ToolJet replica can read its registration. Exercise start and callback on separate replicas. A workspace without a provisioned connector keeps its existing login methods.
+4. **Restore deployment default** clears the workspace selection. The legacy workspace resumes using its original registration. A managed-only workspace returns to its existing login methods, with pending managed challenges invalidated. Freezing Settings writes preserves stored selections. Restore the legacy default and withdraw additional workspace flows before using a binary that only reads the original registration.
 
 The web server serves its own frontend build. Before mixing images, unpack the completed frontend from each exact image and prepare asset overlays with:
 
@@ -48,5 +48,3 @@ Apply `new-output/baseline` to the rollback image and `new-output/candidate` to 
 ## Workspace members and sessions
 
 Use existing active ToolJet accounts and workspace memberships. On first sign-in, a verified provider email must match an active workspace member. ToolJet then binds the account to the issuer and subject. For a member without a verified provider email, an operator can instead verify that user's issuer subject and pre-bind the existing ToolJet user by adding a row to `configured_oidc_identities` (`issuer`, `subject`, `user_id`). Subsequent sign-ins resolve this binding. Changing the provider email leaves the identity binding intact.
-
-For a server handler guarded by `JwtAuthGuard`, `SessionUtilService.getOidcActor` accepts the authenticated `@User()` principal in the configured workspace and returns the verified `{ issuer, sub, clientId }` from a session for the current OIDC client. A session without the client ID must sign in again. Provider tokens and the verified actor stay on the server.

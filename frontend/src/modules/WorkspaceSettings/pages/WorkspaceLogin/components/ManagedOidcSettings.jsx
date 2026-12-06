@@ -48,7 +48,7 @@ export default function ManagedOidcSettings({ registration, onSaved }) {
         Enable workspace sign-in
       </label>
       <p className="tw-my-2 tw-font-body-default">
-        Turning this off stops sign-in and connected REST queries for this workspace.
+        Turning this off disables OpenID Connect sign-in for this workspace.
       </p>
       <div className="tw-flex tw-flex-wrap tw-gap-2">
         <ButtonSolid
