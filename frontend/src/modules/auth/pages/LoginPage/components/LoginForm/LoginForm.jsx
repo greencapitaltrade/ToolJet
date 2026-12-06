@@ -15,7 +15,7 @@ import '@/McpOAuth/workspaceLogin.scss';
 
 const LoginForm = ({
   configs,
-  organizationId: workspaceId,
+  organizationId,
   paramOrganizationSlug,
   redirectTo,
   setRedirectUrlToCookie,
@@ -44,7 +44,7 @@ const LoginForm = ({
     : configs?.openid?.enabled;
 
   const isAnySSOEnabled =
-    isConfiguredOidcEnabled(workspaceId, configs) ||
+    isConfiguredOidcEnabled(organizationId, configs) ||
     configs?.google?.enabled ||
     configs?.git?.enabled ||
     configs?.ldap?.enabled ||
@@ -52,8 +52,8 @@ const LoginForm = ({
     hasEnabledOidc;
 
   const noLoginMethodsEnabled = !configs?.form?.enabled && !isAnySSOEnabled;
-  const workspaceSignUpEnabled = workspaceId && configs?.enable_sign_up;
-  const instanceSignUpEnabled = !workspaceId && (configs?.form?.enable_sign_up || configs?.enable_sign_up);
+  const workspaceSignUpEnabled = organizationId && configs?.enable_sign_up;
+  const instanceSignUpEnabled = !organizationId && (configs?.form?.enable_sign_up || configs?.enable_sign_up);
   const isSignUpCTAEnabled = workspaceSignUpEnabled || instanceSignUpEnabled;
   const signUpCTA = workspaceSignUpEnabled ? 'Sign up' : 'Create an account';
   const signupText = workspaceSignUpEnabled
@@ -140,7 +140,7 @@ const LoginForm = ({
           ) : (
             <>
               <FormHeader>{t('loginSignupPage.signIn', 'Sign in')}</FormHeader>
-              {workspaceId || isSignUpCTAEnabled ? (
+              {organizationId || isSignUpCTAEnabled ? (
                 <p className="signup-info" data-cy="signup-info">
                   {appName ? (
                     <>
@@ -159,7 +159,7 @@ const LoginForm = ({
                         '.'
                       )}
                     </>
-                  ) : workspaceId ? (
+                  ) : organizationId ? (
                     <>
                       Sign in to the workspace -{' '}
                       <span className="workspace-name" data-cy="workspace-name">
@@ -221,13 +221,13 @@ const LoginForm = ({
               {isAnySSOEnabled && configs?.form?.enabled && <SepratorComponent />}
               <SSOAuthModule
                 configs={configs}
-                organizationId={workspaceId}
+                organizationId={organizationId}
                 organizationSlug={paramOrganizationSlug}
                 setRedirectUrlToCookie={setRedirectUrlToCookie}
                 buttonText="Sign in with"
                 redirectTo={redirectTo}
               />
-              {currentOrganizationName && workspaceId && !appName && (
+              {currentOrganizationName && organizationId && !appName && (
                 <div
                   className="text-center-onboard mt-3"
                   data-cy={`back-to-${String(currentOrganizationName).toLowerCase().replace(/\s+/g, '-')}`}

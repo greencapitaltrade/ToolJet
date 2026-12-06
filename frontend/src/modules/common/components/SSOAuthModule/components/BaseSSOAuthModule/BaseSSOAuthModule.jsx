@@ -5,7 +5,7 @@ import { isConfiguredOidcEnabled, startConfiguredOidc } from '../../configuredOi
 
 const BaseSSOAuthModule = ({
   configs,
-  organizationId: workspaceId,
+  organizationId,
   setRedirectUrlToCookie,
   buttonText,
   setSignupOrganizationDetails,
@@ -15,12 +15,12 @@ const BaseSSOAuthModule = ({
 }) => {
   return (
     <>
-      {isConfiguredOidcEnabled(workspaceId, configs) && (
+      {isConfiguredOidcEnabled(organizationId, configs) && (
         <div className="login-sso-wrapper">
           <SSOButtonWrapper
             onClick={(event) => {
               event.preventDefault();
-              startConfiguredOidc(redirectTo, workspaceId);
+              startConfiguredOidc(redirectTo, organizationId);
             }}
             icon="assets/images/sso-buttons/openid.svg"
             text={`${buttonText} OpenID Connect`}
