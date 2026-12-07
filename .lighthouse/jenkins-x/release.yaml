@@ -36,6 +36,8 @@ spec:
         value: $(tasks.build.results.source-sha)
       - name: image
         value: $(tasks.build.results.image)
+      - name: image-tag
+        value: $(tasks.build.results.image-tag)
     tasks:
       - name: verify
         workspaces:
@@ -135,6 +137,7 @@ spec:
           results:
             - name: source-sha
             - name: image
+            - name: image-tag
           steps:
             - <<: *git-clone
               workingDir: /scratch
@@ -229,6 +232,8 @@ spec:
                   value: $(results.source-sha.path)
                 - name: IMAGE_RESULT
                   value: $(results.image.path)
+                - name: IMAGE_TAG_RESULT
+                  value: $(results.image-tag.path)
                 - name: STAGING_IMAGE_REPOSITORY
                   valueFrom:
                     configMapKeyRef:
@@ -252,10 +257,12 @@ spec:
                 mkdir -p "$DOCKER_CONFIG"
                 registry=${STAGING_IMAGE_REPOSITORY%%/*}
                 printf '{"credHelpers":{"%s":"ecr-login"}}\n' "$registry" > "$DOCKER_CONFIG/config.json"
-                image_ref="$STAGING_IMAGE_REPOSITORY:staging-${source_sha}-${BUILD_POD_UID}"
+                image_tag="staging-${source_sha}-${BUILD_POD_UID}"
+                image_ref="$STAGING_IMAGE_REPOSITORY:$image_tag"
                 crane push /scratch/image "$image_ref"
                 test "$(crane digest "$image_ref")" = "$image_digest"
                 printf '%s@%s' "$STAGING_IMAGE_REPOSITORY" "$image_digest" > "$IMAGE_RESULT"
+                printf '%s' "$image_tag" > "$IMAGE_TAG_RESULT"
               computeResources:
                 requests:
                   cpu: 100m
