@@ -13,15 +13,14 @@ spec:
       automountServiceAccountToken: false
       nodeSelector:
         kubernetes.io/arch: amd64
+      securityContext:
+        fsGroup: 1000
   workspaces:
     - name: test-source
-      emptyDir: {}
-    - name: build-source
       emptyDir: {}
   pipelineSpec:
     workspaces:
       - name: test-source
-      - name: build-source
     tasks:
       - name: test
         workspaces:
@@ -72,28 +71,56 @@ spec:
       - name: build
         runAfter:
           - test
-        workspaces:
-          - name: output
-            workspace: build-source
         taskSpec:
-          workspaces:
-            - name: output
-              mountPath: /workspace
+          volumes:
+            - name: build-scratch
+              ephemeral:
+                volumeClaimTemplate:
+                  spec:
+                    storageClassName: managed-csi
+                    accessModes:
+                      - ReadWriteOnce
+                    resources:
+                      requests:
+                        storage: 40Gi
           steps:
-            - *git-clone
+            - <<: *git-clone
+              workingDir: /scratch
+              volumeMounts:
+                - name: build-scratch
+                  mountPath: /scratch
             - name: build-container-build
-              image: gcr.io/kaniko-project/executor:v1.9.1-debug@sha256:ac169723b2076f9d5804f4bc05c98397e286da6fdcdd5a09fdc179f06ccb3be1
-              workingDir: /workspace/source
-              command:
-                - /kaniko/executor
-              args:
-                - --context=/workspace/source
-                - --dockerfile=docker/ce-production.Dockerfile
-                - --no-push
-                - --cache=false
+              image: docker.io/moby/buildkit:v0.35.1-rootless@sha256:6f24907d444607e49a0049e4a117c76b6daf928e528248c5e43fa2db74bc8624
+              workingDir: /scratch/source
+              volumeMounts:
+                - name: build-scratch
+                  mountPath: /scratch
+              env:
+                - name: BUILDKITD_FLAGS
+                  value: --oci-worker-no-process-sandbox --root=/scratch/buildkit-state
+              securityContext:
+                runAsUser: 1000
+                runAsGroup: 1000
+                runAsNonRoot: true
+                seccompProfile:
+                  type: Unconfined
+                appArmorProfile:
+                  type: Unconfined
+              script: |
+                #!/bin/sh
+                set -eu
+                buildctl-daemonless.sh build --progress=plain --frontend=dockerfile.v0 \
+                  --local context=/scratch/source --local dockerfile=/scratch/source \
+                  --opt filename=docker/ce-production.Dockerfile --opt platform=linux/amd64 \
+                  --metadata-file=/scratch/tooljet-build-metadata.json \
+                  --output type=oci,dest=/scratch/tooljet-image.tar
+                test -s /scratch/tooljet-image.tar
+                cat /scratch/tooljet-build-metadata.json
               computeResources:
                 requests:
-                  cpu: 600m
-                  memory: 8Gi
+                  cpu: "1"
+                  memory: 7Gi
+                  ephemeral-storage: 256Mi
                 limits:
-                  memory: 10Gi
+                  memory: 8Gi
+                  ephemeral-storage: 2Gi
