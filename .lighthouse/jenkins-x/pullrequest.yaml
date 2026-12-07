@@ -15,6 +15,11 @@ spec:
         kubernetes.io/arch: amd64
       securityContext:
         fsGroup: 1000
+      tolerations:
+        - key: pool
+          operator: Equal
+          value: spot
+          effect: NoSchedule
   workspaces:
     - name: test-source
       emptyDir: {}
