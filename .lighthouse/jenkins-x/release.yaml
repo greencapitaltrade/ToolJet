@@ -8,8 +8,11 @@ spec:
   taskRunTemplate:
     serviceAccountName: staging-container-verifier
     podTemplate:
+      automountServiceAccountToken: false
       nodeSelector:
         kubernetes.io/arch: amd64
+      securityContext:
+        fsGroup: 1000
       tolerations:
         - key: pool
           operator: Equal
@@ -25,17 +28,16 @@ spec:
   workspaces:
     - name: verify-source
       emptyDir: {}
-    - name: build-source
-      emptyDir: {}
   pipelineSpec:
     workspaces:
       - name: verify-source
-      - name: build-source
     results:
       - name: source-sha
         value: $(tasks.build.results.source-sha)
       - name: image
         value: $(tasks.build.results.image)
+      - name: image-tag
+        value: $(tasks.build.results.image-tag)
     tasks:
       - name: verify
         workspaces:
@@ -110,27 +112,128 @@ spec:
       - name: build
         runAfter:
           - verify
-        workspaces:
-          - name: output
-            workspace: build-source
         taskSpec:
-          workspaces:
-            - name: output
-              mountPath: /workspace
+          volumes:
+            - name: build-scratch
+              ephemeral:
+                volumeClaimTemplate:
+                  spec:
+                    storageClassName: managed-csi
+                    accessModes:
+                      - ReadWriteOnce
+                    resources:
+                      requests:
+                        storage: 40Gi
+            - name: publisher-tools
+              emptyDir:
+                sizeLimit: 32Mi
+            - name: ecr-publisher-token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: sts.amazonaws.com
+                      expirationSeconds: 3600
+                      path: token
           results:
             - name: source-sha
             - name: image
+            - name: image-tag
           steps:
-            - *git-clone
-            - name: build-container-build
-              image: gcr.io/kaniko-project/executor:v1.9.1-debug@sha256:ac169723b2076f9d5804f4bc05c98397e286da6fdcdd5a09fdc179f06ccb3be1
-              workingDir: /workspace/source
+            - <<: *git-clone
+              workingDir: /scratch
+              volumeMounts:
+                - name: build-scratch
+                  mountPath: /scratch
+            - name: build-image
+              image: docker.io/moby/buildkit:v0.35.1-rootless@sha256:6f24907d444607e49a0049e4a117c76b6daf928e528248c5e43fa2db74bc8624
+              workingDir: /scratch/source
+              volumeMounts:
+                - name: build-scratch
+                  mountPath: /scratch
               env:
                 - *npm-registry
                 - name: SOURCE_SHA_RESULT
                   value: $(results.source-sha.path)
+                - name: BUILDKITD_FLAGS
+                  value: --oci-worker-no-process-sandbox --root=/scratch/buildkit-state
+              securityContext:
+                runAsUser: 1000
+                runAsGroup: 1000
+                runAsNonRoot: true
+                seccompProfile:
+                  type: Unconfined
+                appArmorProfile:
+                  type: Unconfined
+              script: |
+                #!/bin/sh
+                set -eu
+                source_sha=$(cat "$SOURCE_SHA_RESULT")
+                printf '%s\n' "$source_sha" | grep -Eq '^[a-f0-9]{40}$'
+                case "$NPM_CONFIG_REGISTRY" in
+                  *[!a-z0-9.:/-]*) exit 1 ;;
+                esac
+                if ! printf '%s\n' "$NPM_CONFIG_REGISTRY" | grep -Eq '^https?://[a-z0-9.-]+(:[0-9]+)?/repository/npm-group/$'; then
+                  echo 'Expected an anonymous Nexus npm-group URL' >&2
+                  exit 1
+                fi
+                buildctl-daemonless.sh build --progress=plain --frontend=dockerfile.v0 \
+                  --local context=/scratch/source --local dockerfile=/scratch/source \
+                  --opt filename=docker/ce-production.Dockerfile --opt platform=linux/amd64 \
+                  --opt "build-arg:NPM_CONFIG_REGISTRY=$NPM_CONFIG_REGISTRY" \
+                  --opt "label:org.opencontainers.image.revision=$source_sha" \
+                  --metadata-file=/scratch/build-metadata.json \
+                  --output type=oci,dest=/scratch/image,tar=false
+              computeResources:
+                requests:
+                  cpu: "1"
+                  memory: 7Gi
+                  ephemeral-storage: 256Mi
+                limits:
+                  memory: 8Gi
+                  ephemeral-storage: 2Gi
+            - name: prepare-ecr-helper
+              image: gcr.io/kaniko-project/executor:v1.9.1-debug@sha256:ac169723b2076f9d5804f4bc05c98397e286da6fdcdd5a09fdc179f06ccb3be1
+              volumeMounts:
+                - name: publisher-tools
+                  mountPath: /publisher-tools
+              script: |
+                #!/busybox/sh
+                set -eu
+                cp /kaniko/docker-credential-ecr-login /publisher-tools/
+              computeResources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+            - name: publish-image
+              image: gcr.io/go-containerregistry/crane@sha256:dfb14543fc9d2b6231e50af38bb6631f60b21e5f93489c18b1f92f1f23e712b1
+              volumeMounts:
+                - name: build-scratch
+                  mountPath: /scratch
+                  readOnly: true
+                - name: publisher-tools
+                  mountPath: /publisher-tools
+                  readOnly: true
+                - name: ecr-publisher-token
+                  mountPath: /var/run/secrets/tooljet-ecr
+                  readOnly: true
+              env:
+                - name: AWS_ROLE_ARN
+                  valueFrom:
+                    configMapKeyRef:
+                      name: staging-container-publish
+                      key: publisher-role-arn
+                - name: AWS_WEB_IDENTITY_TOKEN_FILE
+                  value: /var/run/secrets/tooljet-ecr/token
+                - name: AWS_EC2_METADATA_DISABLED
+                  value: 'true'
+                - name: AWS_ECR_DISABLE_CACHE
+                  value: 'true'
+                - name: SOURCE_SHA_RESULT
+                  value: $(results.source-sha.path)
                 - name: IMAGE_RESULT
                   value: $(results.image.path)
+                - name: IMAGE_TAG_RESULT
+                  value: $(results.image-tag.path)
                 - name: STAGING_IMAGE_REPOSITORY
                   valueFrom:
                     configMapKeyRef:
@@ -147,28 +250,20 @@ spec:
                 printf '%s\n' "$source_sha" | grep -Eq '^[a-f0-9]{40}$'
                 printf '%s\n' "$BUILD_POD_UID" | grep -Eq '^[a-f0-9-]{36}$'
                 printf '%s\n' "$STAGING_IMAGE_REPOSITORY" | grep -Eq '^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9]+([._/-][a-z0-9]+)*$'
-                case "$NPM_CONFIG_REGISTRY" in
-                  *[!a-z0-9.:/-]*) exit 1 ;;
-                esac
-                if ! printf '%s\n' "$NPM_CONFIG_REGISTRY" | grep -Eq '^https?://[a-z0-9.-]+(:[0-9]+)?/repository/npm-group/$'; then
-                  echo 'Expected an anonymous Nexus npm-group URL' >&2
-                  exit 1
-                fi
-                cp /tekton/creds/.docker/config.json /kaniko/.docker/config.json
-                image_tag="staging-${source_sha}-${BUILD_POD_UID}"
-                /kaniko/executor \
-                  --context=/workspace/source \
-                  --dockerfile=docker/ce-production.Dockerfile \
-                  --build-arg="NPM_CONFIG_REGISTRY=$NPM_CONFIG_REGISTRY" \
-                  --destination="$STAGING_IMAGE_REPOSITORY:$image_tag" \
-                  --label="org.opencontainers.image.revision=$source_sha" \
-                  --digest-file=/workspace/image-digest
-                image_digest=$(cat /workspace/image-digest)
+                image_digest=$(sed -n 's/^[[:space:]]*"containerimage.digest":[[:space:]]*"\(sha256:[a-f0-9]*\)".*/\1/p' /scratch/build-metadata.json)
                 printf '%s\n' "$image_digest" | grep -Eq '^sha256:[a-f0-9]{64}$'
+                export DOCKER_CONFIG=/tmp/tooljet-registry
+                export PATH="/publisher-tools:$PATH"
+                mkdir -p "$DOCKER_CONFIG"
+                registry=${STAGING_IMAGE_REPOSITORY%%/*}
+                printf '{"credHelpers":{"%s":"ecr-login"}}\n' "$registry" > "$DOCKER_CONFIG/config.json"
+                image_tag="staging-${source_sha}-${BUILD_POD_UID}"
+                image_ref="$STAGING_IMAGE_REPOSITORY:$image_tag"
+                crane push /scratch/image "$image_ref"
+                test "$(crane digest "$image_ref")" = "$image_digest"
                 printf '%s@%s' "$STAGING_IMAGE_REPOSITORY" "$image_digest" > "$IMAGE_RESULT"
+                printf '%s' "$image_tag" > "$IMAGE_TAG_RESULT"
               computeResources:
                 requests:
-                  cpu: 600m
-                  memory: 8Gi
-                limits:
-                  memory: 10Gi
+                  cpu: 100m
+                  memory: 256Mi
