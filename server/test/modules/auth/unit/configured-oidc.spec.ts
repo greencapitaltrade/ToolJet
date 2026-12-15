@@ -56,7 +56,7 @@ describe('Configured CE OIDC', () => {
       callback: jest.fn().mockResolvedValue({
         claims: () => ({
           sub: '123',
-          org_id: '185',
+          org_id: '42',
           iss: issuer,
           email: 'unverified@example.test',
           email_verified: false,
@@ -129,7 +129,7 @@ describe('Configured CE OIDC', () => {
     expect(establishSession).toHaveBeenCalledWith(
       response,
       workspaceId,
-      { issuer, sub: '123', claims: expect.objectContaining({ iss: issuer, sub: '123', org_id: '185' }) },
+      { issuer, sub: '123', claims: expect.objectContaining({ iss: issuer, sub: '123', org_id: '42' }) },
       undefined
     );
 
@@ -188,7 +188,7 @@ describe('Configured CE OIDC', () => {
     expect(callbackPod.establishSession).toHaveBeenCalledWith(
       callbackPod.response,
       otherWorkspace,
-      { issuer, sub: '123', claims: expect.objectContaining({ iss: issuer, sub: '123', org_id: '185' }) },
+      { issuer, sub: '123', claims: expect.objectContaining({ iss: issuer, sub: '123', org_id: '42' }) },
       undefined
     );
     registration.enabled = false;
@@ -250,7 +250,7 @@ describe('Configured CE OIDC', () => {
 
   it('uses an existing issuer/subject binding even if the provider email changes', async () => {
     const { service, workspace, user, manager, sessions } = prepareAccount('tooljet-user');
-    const identity = { issuer, sub: '123', claims: { iss: issuer, sub: '123', org_id: '185', external_id: 'dealer-7' } };
+    const identity = { issuer, sub: '123', claims: { iss: issuer, sub: '123', org_id: '42', external_id: 'source-7' } };
 
     await service.establishSession(null, workspaceId, identity, 'changed@example.test');
 
