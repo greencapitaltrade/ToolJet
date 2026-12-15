@@ -4,6 +4,11 @@ metadata:
   creationTimestamp: null
   name: release
 spec:
+  taskRunSpecs:
+  - pipelineTaskName: from-build-pack
+    metadata:
+      labels:
+        sidecar.istio.io/inject: "true"
   pipelineSpec:
     tasks:
     - name: from-build-pack
@@ -39,7 +44,7 @@ spec:
             cp /tekton/creds/.docker/config.json /kaniko/.docker/config.json
             app_name=$(printf '%s' "$APP_NAME" | tr '[:upper:]' '[:lower:]')
             /kaniko/executor $KANIKO_FLAGS \
-              --build-arg NPM_CONFIG_REGISTRY=http://nexus-nexus-repository-manager.jx.svc.cluster.local:8081/repository/npm-group/ \
+              --build-arg NPM_CONFIG_REGISTRY=http://artifact-keeper.artifact-keeper.svc.cluster.local:8080/npm/tooljet-npm-public/ \
               --single-snapshot \
               --context=/workspace/source \
               --dockerfile=/workspace/source/docker/ce-production.Dockerfile \
