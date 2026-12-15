@@ -1125,17 +1125,20 @@ export class DataSourcesUtilService implements IDataSourcesUtilService {
     user?: User,
     collectedSecretValues?: string[]
   ): Promise<string> {
-    if (str.includes('{{globals.server.currentUser.subject}}') || str.includes('{{globals.server.currentUser.orgId}}')) {
-      const identity = await this.sessionUtilService?.verifiedOidcIdentity(user);
-      if (!identity) throw new ForbiddenException('An OIDC session is required for this user value');
-      str = str.split('{{globals.server.currentUser.subject}}').join(identity.subject)
-        .split('{{globals.server.currentUser.orgId}}').join(identity.orgId);
-    }
+    const oidcClaimPattern = /\{\{globals\.server\.currentUser\.oidcClaims\.([a-zA-Z_][a-zA-Z0-9_.]*)\}\}/g;
+    const claimNames = [...str.matchAll(oidcClaimPattern)].map((match) => match[1]);
+    const claims = claimNames.length ? await this.sessionUtilService?.verifiedOidcIdentity(user) : undefined;
+    if (claimNames.length && !claims) throw new ForbiddenException('An OIDC session is required for this user value');
     const regex = /\{\{(constants|secrets)\.(.*?)\}\}/g;
 
     const matches = Array.from(str.matchAll(regex));
 
-    if (matches.length === 0) return str;
+    const resolveClaim = (_match: string, path: string) => {
+      const value = path.split('.').reduce((current, key) =>
+        current && Object.prototype.hasOwnProperty.call(current, key) ? current[key] : undefined, claims as any);
+      return value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+    };
+    if (matches.length === 0) return str.replace(oidcClaimPattern, resolveClaim);
 
     const replacements = await Promise.all(
       matches.map(async ([fullMatch, prefix, key]) => {
@@ -1176,7 +1179,7 @@ export class DataSourcesUtilService implements IDataSourcesUtilService {
       result = result.replace(matches[i][0], replacements[i]);
     }
 
-    return result;
+    return result.replace(oidcClaimPattern, resolveClaim);
   }
 
   async resolveKeyValuePair(arr, organization_id, environment_id) {

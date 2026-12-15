@@ -73,15 +73,16 @@ export class SessionUtilService {
     return this.jwtService.sign(JWTPayload);
   }
 
-  async verifiedOidcIdentity(user: User, manager?: EntityManager): Promise<{ subject: string; orgId: string } | undefined> {
+  async verifiedOidcIdentity(user: User, manager?: EntityManager): Promise<Record<string, unknown> | undefined> {
     if (!user?.sessionId || user.isPATLogin) return undefined;
     return dbTransactionWrap(async (transaction: EntityManager) => {
       const session = await transaction.findOne(UserSessions, { where: { id: user.sessionId, userId: user.id } });
       const identity = session?.oidcIdentity;
       return identity?.workspaceId === user.organizationId &&
-        typeof identity.subject === 'string' && /^[^\x00-\x1f\x7f{}]{1,255}$/.test(identity.subject) &&
-        typeof identity.orgId === 'string' && /^[1-9][0-9]*$/.test(identity.orgId)
-        ? { subject: identity.subject, orgId: identity.orgId }
+        typeof identity.subject === 'string' &&
+        identity.claims?.sub === identity.subject &&
+        identity.claims?.iss === identity.issuer
+        ? identity.claims
         : undefined;
     }, manager);
   }

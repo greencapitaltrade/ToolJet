@@ -58,15 +58,15 @@ describe('DataQueriesUtilService', () => {
   });
 
   describe('parseQueryOptions', () => {
-    it('ignores a browser-supplied value for the server current-user subject', async () => {
+    it('ignores browser-supplied values for server OIDC claims', async () => {
       jest.spyOn(dataSourceUtilService, 'resolveConstants').mockImplementation(async (value) =>
-        value.includes('.orgId') ? '185' : 'thor-42');
+        value.includes('.org_id') ? '185' : 'thor-42');
       const result = await service.parseQueryOptions(
         { headers: [
-          ['x-gct-user-id', '{{globals.server.currentUser.subject}}'],
-          ['x-gct-org-id', '{{globals.server.currentUser.orgId}}'],
+          ['x-gct-user-id', '{{globals.server.currentUser.oidcClaims.jwt_payload.user_id}}'],
+          ['x-gct-org-id', '{{globals.server.currentUser.oidcClaims.jwt_payload.org_id}}'],
         ] },
-        { '{{globals.server.currentUser.subject}}': 'forged-user', '{{globals.server.currentUser.orgId}}': '999' },
+        { '{{globals.server.currentUser.oidcClaims.jwt_payload.user_id}}': 'forged-user', '{{globals.server.currentUser.oidcClaims.jwt_payload.org_id}}': '999' },
         'workspace-1'
       );
       expect(result).toEqual({ headers: [['x-gct-user-id', 'thor-42'], ['x-gct-org-id', '185']] });

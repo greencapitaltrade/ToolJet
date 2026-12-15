@@ -237,7 +237,7 @@ export class AuthService implements IAuthService {
           currentOrganizationName: organization.name,
           currentUser: {
             id: user.id,
-            ...(oidcIdentity || {}),
+            ...(oidcIdentity ? { oidc_claims: oidcIdentity } : {}),
             email: user.email,
             firstName: user.firstName,
             lastName: user.lastName,
@@ -249,7 +249,7 @@ export class AuthService implements IAuthService {
           },
           ...responsePermissionData,
         },
-        ['metadata']
+        ['metadata', 'oidc_claims']
       );
     });
   }
