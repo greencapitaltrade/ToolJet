@@ -20,8 +20,15 @@ spec:
           value: stateful
           effect: NoSchedule
   taskRunSpecs:
+    - pipelineTaskName: verify
+      metadata:
+        labels:
+          sidecar.istio.io/inject: 'true'
     - pipelineTaskName: build
       serviceAccountName: staging-container-publisher
+      metadata:
+        labels:
+          sidecar.istio.io/inject: 'true'
   workspaces:
     - name: verify-source
       emptyDir: {}
@@ -89,15 +96,12 @@ spec:
                   valueFrom:
                     configMapKeyRef:
                       name: staging-container-publish
-                      key: npm-registry
+                      key: artifact-keeper-npm-registry
               script: |
                 #!/bin/sh
                 set -eu
-                case "$NPM_CONFIG_REGISTRY" in
-                  *[!a-z0-9.:/-]*) exit 1 ;;
-                esac
-                if ! printf '%s\n' "$NPM_CONFIG_REGISTRY" | grep -Eq '^https?://[a-z0-9.-]+(:[0-9]+)?/repository/npm-group/$'; then
-                  echo 'Expected an anonymous Nexus npm-group URL' >&2
+                if [ "$NPM_CONFIG_REGISTRY" != 'http://artifact-keeper.artifact-keeper.svc.cluster.local:8080/npm/tooljet-npm-public/' ]; then
+                  echo 'Expected the internal ToolJet Artifact Keeper npm URL' >&2
                   exit 1
                 fi
                 sh .lighthouse/jenkins-x/test-container-source.sh
@@ -147,11 +151,8 @@ spec:
                 printf '%s\n' "$source_sha" | grep -Eq '^[a-f0-9]{40}$'
                 printf '%s\n' "$BUILD_POD_UID" | grep -Eq '^[a-f0-9-]{36}$'
                 printf '%s\n' "$STAGING_IMAGE_REPOSITORY" | grep -Eq '^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9]+([._/-][a-z0-9]+)*$'
-                case "$NPM_CONFIG_REGISTRY" in
-                  *[!a-z0-9.:/-]*) exit 1 ;;
-                esac
-                if ! printf '%s\n' "$NPM_CONFIG_REGISTRY" | grep -Eq '^https?://[a-z0-9.-]+(:[0-9]+)?/repository/npm-group/$'; then
-                  echo 'Expected an anonymous Nexus npm-group URL' >&2
+                if [ "$NPM_CONFIG_REGISTRY" != 'http://artifact-keeper.artifact-keeper.svc.cluster.local:8080/npm/tooljet-npm-public/' ]; then
+                  echo 'Expected the internal ToolJet Artifact Keeper npm URL' >&2
                   exit 1
                 fi
                 cp /tekton/creds/.docker/config.json /kaniko/.docker/config.json
