@@ -308,6 +308,7 @@ export const authorizeUserAndHandleErrors = (workspace_id, workspace_slug, callb
         firstName: data.current_user.first_name,
         lastName: data.current_user.last_name,
         id: data.current_user.id,
+        oidcClaims: data.current_user.oidc_claims,
         avatarId: data.current_user.avatar_id,
         groups: data.group_permissions.map((group) => group.group),
       });

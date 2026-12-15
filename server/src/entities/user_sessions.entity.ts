@@ -18,6 +18,9 @@ export class UserSessions extends BaseEntity {
   @Column({ name: 'device' })
   device: string;
 
+  @Column({ name: 'oidc_identity', type: 'jsonb', nullable: true })
+  oidcIdentity?: { issuer: string; subject: string; workspaceId: string; claims: Record<string, unknown> } | null;
+
   @CreateDateColumn({ default: () => 'now()', name: 'created_at' })
   createdAt: Date;
 

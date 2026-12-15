@@ -42,6 +42,7 @@ import { DatasourceUserTokenData } from '@entities/data_source_user_token.entity
 import { GitSyncConfigsUtilService } from '@modules/git-sync-configs/util.service';
 import { CustomDomainCacheService } from '@modules/custom-domains/cache.service';
 import { onBranch } from '@helpers/branch_scope.helper';
+import { SessionUtilService } from '@modules/session/util.service';
 
 @Injectable()
 export class DataSourcesUtilService implements IDataSourcesUtilService {
@@ -55,7 +56,8 @@ export class DataSourcesUtilService implements IDataSourcesUtilService {
     protected readonly organizationConstantsUtilService: OrganizationConstantsUtilService,
     protected readonly inMemoryCacheService: InMemoryCacheService,
     protected readonly gitSyncConfigsUtilService: GitSyncConfigsUtilService,
-    @Optional() protected readonly customDomainCacheService?: CustomDomainCacheService
+    @Optional() protected readonly customDomainCacheService?: CustomDomainCacheService,
+    @Optional() protected readonly sessionUtilService?: SessionUtilService
   ) {}
 
   /**
@@ -1123,11 +1125,20 @@ export class DataSourcesUtilService implements IDataSourcesUtilService {
     user?: User,
     collectedSecretValues?: string[]
   ): Promise<string> {
+    const oidcClaimPattern = /\{\{globals\.server\.currentUser\.oidcClaims\.([a-zA-Z_][a-zA-Z0-9_.]*)\}\}/g;
+    const claimNames = [...str.matchAll(oidcClaimPattern)].map((match) => match[1]);
+    const claims = claimNames.length ? await this.sessionUtilService?.verifiedOidcIdentity(user) : undefined;
+    if (claimNames.length && !claims) throw new ForbiddenException('An OIDC session is required for this user value');
     const regex = /\{\{(constants|secrets)\.(.*?)\}\}/g;
 
     const matches = Array.from(str.matchAll(regex));
 
-    if (matches.length === 0) return str;
+    const resolveClaim = (_match: string, path: string) => {
+      const value = path.split('.').reduce((current, key) =>
+        current && Object.prototype.hasOwnProperty.call(current, key) ? current[key] : undefined, claims as any);
+      return value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+    };
+    if (matches.length === 0) return str.replace(oidcClaimPattern, resolveClaim);
 
     const replacements = await Promise.all(
       matches.map(async ([fullMatch, prefix, key]) => {
@@ -1168,7 +1179,7 @@ export class DataSourcesUtilService implements IDataSourcesUtilService {
       result = result.replace(matches[i][0], replacements[i]);
     }
 
-    return result;
+    return result.replace(oidcClaimPattern, resolveClaim);
   }
 
   async resolveKeyValuePair(arr, organization_id, environment_id) {

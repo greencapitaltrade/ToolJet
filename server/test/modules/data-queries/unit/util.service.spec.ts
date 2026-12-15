@@ -58,6 +58,20 @@ describe('DataQueriesUtilService', () => {
   });
 
   describe('parseQueryOptions', () => {
+    it('ignores browser-supplied values for server OIDC claims', async () => {
+      jest.spyOn(dataSourceUtilService, 'resolveConstants').mockImplementation(async (value) =>
+        value.includes('.org_id') ? '42' : 'subject-42');
+      const result = await service.parseQueryOptions(
+        { headers: [
+          ['x-example-user-id', '{{globals.server.currentUser.oidcClaims.jwt_payload.user_id}}'],
+          ['x-example-org-id', '{{globals.server.currentUser.oidcClaims.jwt_payload.org_id}}'],
+        ] },
+        { '{{globals.server.currentUser.oidcClaims.jwt_payload.user_id}}': 'forged-user', '{{globals.server.currentUser.oidcClaims.jwt_payload.org_id}}': '999' },
+        'workspace-1'
+      );
+      expect(result).toEqual({ headers: [['x-example-user-id', 'subject-42'], ['x-example-org-id', '42']] });
+    });
+
     it('should traverse objects and arrays properly', async () => {
       const object = {
         nestedObject: {

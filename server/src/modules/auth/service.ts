@@ -222,6 +222,7 @@ export class AuthService implements IAuthService {
       const organization = await this.organizationRepository.get(user.organizationId);
 
       const permissionData = await this.sessionUtilService.getPermissionDataToAuthorize(user, manager);
+      const oidcIdentity = await this.sessionUtilService.verifiedOidcIdentity(user, manager);
       // This is a browser response boundary. Do not expose stored IdP tokens to a workspace token,
       // render or OAuth session (sso-exposure.ts), or mutate the shared permission data used by
       // server-side SSO query bindings.
@@ -236,6 +237,7 @@ export class AuthService implements IAuthService {
           currentOrganizationName: organization.name,
           currentUser: {
             id: user.id,
+            ...(oidcIdentity ? { oidc_claims: oidcIdentity } : {}),
             email: user.email,
             firstName: user.firstName,
             lastName: user.lastName,
@@ -247,7 +249,7 @@ export class AuthService implements IAuthService {
           },
           ...responsePermissionData,
         },
-        ['metadata']
+        ['metadata', 'oidc_claims']
       );
     });
   }

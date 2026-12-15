@@ -95,7 +95,7 @@ export class ConfiguredOidcService {
       if (!active || active.revision !== settings.revision) {
         throw new UnauthorizedException();
       }
-      await this.establishSession(response, settings.workspaceId, { issuer: claims.iss, sub: claims.sub }, email);
+      await this.establishSession(response, settings.workspaceId, { issuer: claims.iss, sub: claims.sub, claims }, email);
       return returnTo;
     } catch {
       // Provider callback errors may include the code or token response.
@@ -103,7 +103,7 @@ export class ConfiguredOidcService {
     }
   }
 
-  async establishSession(response: Response, workspaceId: string, identity: { issuer: string; sub: string }, email?: string) {
+  async establishSession(response: Response, workspaceId: string, identity: { issuer: string; sub: string; claims: Record<string, unknown> }, email?: string) {
     await dbTransactionWrap(async (manager: EntityManager) => {
       const workspace = await this.sessions.findOrganization(workspaceId, manager);
       const bindings = await manager.query<{ user_id: string }[]>(
@@ -134,7 +134,9 @@ export class ConfiguredOidcService {
         if (binding?.user_id !== user.id) throw new UnauthorizedException();
       }
 
-      await this.sessions.generateLoginResultPayload(response, user, workspace, true, false, undefined, manager);
+      await this.sessions.generateLoginResultPayload(response, user, workspace, true, false, undefined, manager, undefined, {
+        configuredOidcIdentity: { issuer: identity.issuer, subject: identity.sub, claims: identity.claims, workspaceId },
+      });
     });
   }
 
