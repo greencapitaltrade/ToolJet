@@ -32,11 +32,18 @@ spec:
         - name: check-registry
           resources: {}
         - name: build-container-build
-          env:
-          - name: DOCKERFILE_PATH
-            value: docker/ce-production.Dockerfile
-          - name: KANIKO_FLAGS
-            value: --build-arg NPM_CONFIG_REGISTRY=http://nexus-nexus-repository-manager.jx.svc.cluster.local:8081/repository/npm-group/ --single-snapshot
+          script: |
+            #!/busybox/sh
+            set -eu
+            source .jx/variables.sh
+            cp /tekton/creds/.docker/config.json /kaniko/.docker/config.json
+            app_name=$(printf '%s' "$APP_NAME" | tr '[:upper:]' '[:lower:]')
+            /kaniko/executor $KANIKO_FLAGS \
+              --build-arg NPM_CONFIG_REGISTRY=http://nexus-nexus-repository-manager.jx.svc.cluster.local:8081/repository/npm-group/ \
+              --single-snapshot \
+              --context=/workspace/source \
+              --dockerfile=/workspace/source/docker/ce-production.Dockerfile \
+              --destination="$PUSH_CONTAINER_REGISTRY/$DOCKER_REGISTRY_ORG/$app_name:$VERSION"
           resources:
             requests:
               cpu: '1'
