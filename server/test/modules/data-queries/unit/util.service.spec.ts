@@ -59,13 +59,17 @@ describe('DataQueriesUtilService', () => {
 
   describe('parseQueryOptions', () => {
     it('ignores a browser-supplied value for the server current-user subject', async () => {
-      jest.spyOn(dataSourceUtilService, 'resolveConstants').mockResolvedValue('thor-42');
+      jest.spyOn(dataSourceUtilService, 'resolveConstants').mockImplementation(async (value) =>
+        value.includes('.orgId') ? '185' : 'thor-42');
       const result = await service.parseQueryOptions(
-        { headers: [['x-gct-user-id', '{{globals.server.currentUser.subject}}']] },
-        { '{{globals.server.currentUser.subject}}': 'forged-user' },
+        { headers: [
+          ['x-gct-user-id', '{{globals.server.currentUser.subject}}'],
+          ['x-gct-org-id', '{{globals.server.currentUser.orgId}}'],
+        ] },
+        { '{{globals.server.currentUser.subject}}': 'forged-user', '{{globals.server.currentUser.orgId}}': '999' },
         'workspace-1'
       );
-      expect(result).toEqual({ headers: [['x-gct-user-id', 'thor-42']] });
+      expect(result).toEqual({ headers: [['x-gct-user-id', 'thor-42'], ['x-gct-org-id', '185']] });
     });
 
     it('should traverse objects and arrays properly', async () => {

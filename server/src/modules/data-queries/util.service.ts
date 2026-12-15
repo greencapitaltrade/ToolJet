@@ -753,7 +753,8 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
 
         // a: Handle strings with both {{ }} and %% (%% - deprecated removed) TODO: CHECK IF ITS NEEDED
         if (typeof resolvedValue === 'string' && resolvedValue.includes('{{') && resolvedValue.includes('}}') &&
-            !resolvedValue.includes('{{globals.server.currentUser.subject}}')) {
+            !resolvedValue.includes('{{globals.server.currentUser.subject}}') &&
+            !resolvedValue.includes('{{globals.server.currentUser.orgId}}')) {
           const resolvedVar = options[flattenedForLookup];
           if (parent && key !== null) {
             parent[key] = resolvedVar;

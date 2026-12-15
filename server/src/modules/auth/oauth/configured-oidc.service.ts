@@ -85,7 +85,8 @@ export class ConfiguredOidcService {
         response_type: 'code',
       });
       const claims = token.claims();
-      if (claims.iss !== settings.issuer || typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 255) {
+      if (claims.iss !== settings.issuer || typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 255 ||
+          typeof claims.org_id !== 'string' || !/^[1-9][0-9]*$/.test(claims.org_id)) {
         throw new UnauthorizedException();
       }
 
@@ -95,7 +96,7 @@ export class ConfiguredOidcService {
       if (!active || active.revision !== settings.revision) {
         throw new UnauthorizedException();
       }
-      await this.establishSession(response, settings.workspaceId, { issuer: claims.iss, sub: claims.sub }, email);
+      await this.establishSession(response, settings.workspaceId, { issuer: claims.iss, sub: claims.sub, orgId: claims.org_id }, email);
       return returnTo;
     } catch {
       // Provider callback errors may include the code or token response.
@@ -103,7 +104,7 @@ export class ConfiguredOidcService {
     }
   }
 
-  async establishSession(response: Response, workspaceId: string, identity: { issuer: string; sub: string }, email?: string) {
+  async establishSession(response: Response, workspaceId: string, identity: { issuer: string; sub: string; orgId: string }, email?: string) {
     await dbTransactionWrap(async (manager: EntityManager) => {
       const workspace = await this.sessions.findOrganization(workspaceId, manager);
       const bindings = await manager.query<{ user_id: string }[]>(
@@ -135,7 +136,7 @@ export class ConfiguredOidcService {
       }
 
       await this.sessions.generateLoginResultPayload(response, user, workspace, true, false, undefined, manager, undefined, {
-        configuredOidcIdentity: { issuer: identity.issuer, subject: identity.sub, workspaceId },
+        configuredOidcIdentity: { issuer: identity.issuer, subject: identity.sub, orgId: identity.orgId, workspaceId },
       });
     });
   }

@@ -56,6 +56,7 @@ describe('Configured CE OIDC', () => {
       callback: jest.fn().mockResolvedValue({
         claims: () => ({
           sub: '123',
+          org_id: '185',
           iss: issuer,
           email: 'unverified@example.test',
           email_verified: false,
@@ -128,13 +129,20 @@ describe('Configured CE OIDC', () => {
     expect(establishSession).toHaveBeenCalledWith(
       response,
       workspaceId,
-      { issuer, sub: '123' },
+      { issuer, sub: '123', orgId: '185' },
       undefined
     );
 
     consume.mockResolvedValueOnce(null);
     await expect(service.complete(request as never, response as never)).rejects.toThrow(UnauthorizedException);
     expect(client.callback).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a token without a verified Thor organization ID', async () => {
+    const { service, client, request, response, establishSession } = prepareService();
+    client.callback.mockResolvedValue({ claims: () => ({ iss: issuer, sub: '123' }) });
+    await expect(service.complete(request as never, response as never)).rejects.toThrow(UnauthorizedException);
+    expect(establishSession).not.toHaveBeenCalled();
   });
 
   it('keeps legacy callback records readable across replica replacement', async () => {
@@ -180,7 +188,7 @@ describe('Configured CE OIDC', () => {
     expect(callbackPod.establishSession).toHaveBeenCalledWith(
       callbackPod.response,
       otherWorkspace,
-      { issuer, sub: '123' },
+      { issuer, sub: '123', orgId: '185' },
       undefined
     );
     registration.enabled = false;
@@ -242,7 +250,7 @@ describe('Configured CE OIDC', () => {
 
   it('uses an existing issuer/subject binding even if the provider email changes', async () => {
     const { service, workspace, user, manager, sessions } = prepareAccount('tooljet-user');
-    const identity = { issuer, sub: '123' };
+    const identity = { issuer, sub: '123', orgId: '185' };
 
     await service.establishSession(null, workspaceId, identity, 'changed@example.test');
 
@@ -254,7 +262,7 @@ describe('Configured CE OIDC', () => {
       },
     });
     expect(sessions.generateLoginResultPayload).toHaveBeenCalledWith(null, user, workspace, true, false, undefined, manager, undefined, {
-      configuredOidcIdentity: { issuer: identity.issuer, subject: identity.sub, workspaceId },
+      configuredOidcIdentity: { issuer: identity.issuer, subject: identity.sub, orgId: '185', workspaceId },
     });
   });
 
@@ -266,7 +274,7 @@ describe('Configured CE OIDC', () => {
       service.establishSession(
         null,
         workspaceId,
-        { issuer, sub: 'another-subject' },
+        { issuer, sub: 'another-subject', orgId: '185' },
         'user@example.test'
       )
     ).rejects.toThrow(UnauthorizedException);

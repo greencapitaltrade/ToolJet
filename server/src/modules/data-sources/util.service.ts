@@ -1125,10 +1125,11 @@ export class DataSourcesUtilService implements IDataSourcesUtilService {
     user?: User,
     collectedSecretValues?: string[]
   ): Promise<string> {
-    if (str.includes('{{globals.server.currentUser.subject}}')) {
-      const subject = await this.sessionUtilService?.verifiedOidcSubject(user);
-      if (!subject) throw new ForbiddenException('An OIDC session is required for this user value');
-      str = str.split('{{globals.server.currentUser.subject}}').join(subject);
+    if (str.includes('{{globals.server.currentUser.subject}}') || str.includes('{{globals.server.currentUser.orgId}}')) {
+      const identity = await this.sessionUtilService?.verifiedOidcIdentity(user);
+      if (!identity) throw new ForbiddenException('An OIDC session is required for this user value');
+      str = str.split('{{globals.server.currentUser.subject}}').join(identity.subject)
+        .split('{{globals.server.currentUser.orgId}}').join(identity.orgId);
     }
     const regex = /\{\{(constants|secrets)\.(.*?)\}\}/g;
 
