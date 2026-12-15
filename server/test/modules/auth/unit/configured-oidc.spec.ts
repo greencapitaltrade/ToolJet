@@ -253,7 +253,9 @@ describe('Configured CE OIDC', () => {
         organizationUsers: { organizationId: workspaceId, status: 'active' },
       },
     });
-    expect(sessions.generateLoginResultPayload).toHaveBeenCalledWith(null, user, workspace, true, false, undefined, manager);
+    expect(sessions.generateLoginResultPayload).toHaveBeenCalledWith(null, user, workspace, true, false, undefined, manager, undefined, {
+      configuredOidcIdentity: { issuer: identity.issuer, subject: identity.sub, workspaceId },
+    });
   });
 
   it('rejects a new subject colliding with an existing account binding without starting a session', async () => {

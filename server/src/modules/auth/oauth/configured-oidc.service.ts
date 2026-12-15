@@ -134,7 +134,9 @@ export class ConfiguredOidcService {
         if (binding?.user_id !== user.id) throw new UnauthorizedException();
       }
 
-      await this.sessions.generateLoginResultPayload(response, user, workspace, true, false, undefined, manager);
+      await this.sessions.generateLoginResultPayload(response, user, workspace, true, false, undefined, manager, undefined, {
+        configuredOidcIdentity: { issuer: identity.issuer, subject: identity.sub, workspaceId },
+      });
     });
   }
 

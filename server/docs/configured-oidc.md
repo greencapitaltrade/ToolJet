@@ -48,3 +48,5 @@ Apply `new-output/baseline` to the rollback image and `new-output/candidate` to 
 ## Workspace members and sessions
 
 Use existing active ToolJet accounts and workspace memberships. On first sign-in, a verified provider email must match an active workspace member. ToolJet then binds the account to the issuer and subject. For a member without a verified provider email, an operator can instead verify that user's issuer subject and pre-bind the existing ToolJet user by adding a row to `configured_oidc_identities` (`issuer`, `subject`, `user_id`). Subsequent sign-ins resolve this binding. Changing the provider email leaves the identity binding intact.
+
+The current browser session exposes the bound OIDC subject as `globals.currentUser.subject`. Backend data-source queries can use `{{globals.server.currentUser.subject}}`; ToolJet resolves that value from the active session and its stored identity binding, ignoring a value supplied by the browser. A password or PAT session has no OIDC subject. Queries must explicitly reference the variable; ToolJet does not add it to outbound requests automatically.

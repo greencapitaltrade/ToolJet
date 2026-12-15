@@ -58,6 +58,16 @@ describe('DataQueriesUtilService', () => {
   });
 
   describe('parseQueryOptions', () => {
+    it('ignores a browser-supplied value for the server current-user subject', async () => {
+      jest.spyOn(dataSourceUtilService, 'resolveConstants').mockResolvedValue('thor-42');
+      const result = await service.parseQueryOptions(
+        { headers: [['x-gct-user-id', '{{globals.server.currentUser.subject}}']] },
+        { '{{globals.server.currentUser.subject}}': 'forged-user' },
+        'workspace-1'
+      );
+      expect(result).toEqual({ headers: [['x-gct-user-id', 'thor-42']] });
+    });
+
     it('should traverse objects and arrays properly', async () => {
       const object = {
         nestedObject: {

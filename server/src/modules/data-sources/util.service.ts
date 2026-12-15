@@ -42,6 +42,7 @@ import { DatasourceUserTokenData } from '@entities/data_source_user_token.entity
 import { GitSyncConfigsUtilService } from '@modules/git-sync-configs/util.service';
 import { CustomDomainCacheService } from '@modules/custom-domains/cache.service';
 import { onBranch } from '@helpers/branch_scope.helper';
+import { SessionUtilService } from '@modules/session/util.service';
 
 @Injectable()
 export class DataSourcesUtilService implements IDataSourcesUtilService {
@@ -55,7 +56,8 @@ export class DataSourcesUtilService implements IDataSourcesUtilService {
     protected readonly organizationConstantsUtilService: OrganizationConstantsUtilService,
     protected readonly inMemoryCacheService: InMemoryCacheService,
     protected readonly gitSyncConfigsUtilService: GitSyncConfigsUtilService,
-    @Optional() protected readonly customDomainCacheService?: CustomDomainCacheService
+    @Optional() protected readonly customDomainCacheService?: CustomDomainCacheService,
+    @Optional() protected readonly sessionUtilService?: SessionUtilService
   ) {}
 
   /**
@@ -1123,6 +1125,11 @@ export class DataSourcesUtilService implements IDataSourcesUtilService {
     user?: User,
     collectedSecretValues?: string[]
   ): Promise<string> {
+    if (str.includes('{{globals.server.currentUser.subject}}')) {
+      const subject = await this.sessionUtilService?.verifiedOidcSubject(user);
+      if (!subject) throw new ForbiddenException('An OIDC session is required for this user value');
+      str = str.split('{{globals.server.currentUser.subject}}').join(subject);
+    }
     const regex = /\{\{(constants|secrets)\.(.*?)\}\}/g;
 
     const matches = Array.from(str.matchAll(regex));

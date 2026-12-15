@@ -61,6 +61,7 @@ describe('upstream SSO data in responses', () => {
       };
       service.sessionUtilService = {
         getPermissionDataToAuthorize: jest.fn(async () => ({ ssoUserInfo: storedSso, metadata: {}, admin: false })),
+        verifiedOidcSubject: jest.fn(async (principal) => principal.sessionId ? 'thor-42' : undefined),
       };
       return { body: await service.authorizeOrganization({ defaultOrganizationId: 'org-vineyard', ...user }), service };
     };
@@ -71,6 +72,11 @@ describe('upstream SSO data in responses', () => {
       expect(body.sso_user_info).toEqual(storedSso);
       expect(body.current_user.sso_user_info).toEqual(storedSso);
       expect(service.userRepository.updateOne).toHaveBeenCalled();
+    });
+
+    it('should expose the OIDC subject to the current-user global', async () => {
+      const { body } = await authorize({ ...browser, sessionId: 'oidc-session' });
+      expect(body.current_user.subject).toBe('thor-42');
     });
 
     it('should leave it out for a workspace token session', async () => {

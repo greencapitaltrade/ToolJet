@@ -752,7 +752,8 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
         const flattenedForLookup = obj.replace(/\n/g, ' ');
 
         // a: Handle strings with both {{ }} and %% (%% - deprecated removed) TODO: CHECK IF ITS NEEDED
-        if (typeof resolvedValue === 'string' && resolvedValue.includes('{{') && resolvedValue.includes('}}')) {
+        if (typeof resolvedValue === 'string' && resolvedValue.includes('{{') && resolvedValue.includes('}}') &&
+            !resolvedValue.includes('{{globals.server.currentUser.subject}}')) {
           const resolvedVar = options[flattenedForLookup];
           if (parent && key !== null) {
             parent[key] = resolvedVar;

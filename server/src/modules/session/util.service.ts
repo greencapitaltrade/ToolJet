@@ -73,6 +73,18 @@ export class SessionUtilService {
     return this.jwtService.sign(JWTPayload);
   }
 
+  async verifiedOidcSubject(user: User, manager?: EntityManager): Promise<string | undefined> {
+    if (!user?.sessionId || user.isPATLogin) return undefined;
+    return dbTransactionWrap(async (transaction: EntityManager) => {
+      const session = await transaction.findOne(UserSessions, { where: { id: user.sessionId, userId: user.id } });
+      const identity = session?.oidcIdentity;
+      return identity?.workspaceId === user.organizationId &&
+        typeof identity.subject === 'string' && /^[^\x00-\x1f\x7f{}]{1,255}$/.test(identity.subject)
+        ? identity.subject
+        : undefined;
+    }, manager);
+  }
+
   getClearCookieOptions(): CookieOptions {
     const cookieOptions: CookieOptions = {
       httpOnly: true,
@@ -101,6 +113,7 @@ export class SessionUtilService {
   ): Promise<any> {
     return await dbTransactionWrap(async (manager: EntityManager) => {
       const request = RequestContext?.currentContext?.req;
+      const { configuredOidcIdentity, ...loginExtraData } = extraData || {};
       const organizationIds = new Set([
         ...(loggedInUser?.id === user.id ? loggedInUser?.organizationIds || [] : []),
         ...(organization ? [organization.id] : []),
@@ -117,6 +130,9 @@ export class SessionUtilService {
           user.passwordExpiry
         );
         sessionId = session.id;
+        if (configuredOidcIdentity && isInstanceSSO && !isPatLogin) {
+          await manager.update(UserSessions, { id: session.id, userId: user.id }, { oidcIdentity: configuredOidcIdentity });
+        }
       }
 
       // Only actual login callers set this marker; workspace switching never invents new proof.
@@ -126,7 +142,7 @@ export class SessionUtilService {
         oauthAuthenticationMcpVerified,
         oauthAuthenticationReset: explicitReset,
         ...publicExtraData
-      } = extraData || {};
+      } = loginExtraData;
       // Legacy OIDC may use a configured verifier; its browser login cannot authorize MCP consent.
       const oauthAuthenticationReset =
         explicitReset || (oauthAuthenticationMethod === 'openid' && oauthAuthenticationMcpVerified !== true);
