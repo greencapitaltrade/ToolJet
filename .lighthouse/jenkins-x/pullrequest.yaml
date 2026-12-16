@@ -9,7 +9,7 @@ spec:
     # Enable only with a trusted policy that confines public PR jobs to this
     # isolated identity and denies access to credentials and private services.
     serviceAccountName: public-pr-builder
-    podTemplate:
+    podTemplate: &public-pr-pod-template
       automountServiceAccountToken: false
       nodeSelector:
         kubernetes.io/arch: amd64
@@ -20,6 +20,19 @@ spec:
           operator: Equal
           value: spot
           effect: NoSchedule
+  taskRunSpecs:
+    - pipelineTaskName: build
+      podTemplate:
+        <<: *public-pr-pod-template
+        affinity:
+          nodeAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 50
+                preference:
+                  matchExpressions:
+                    - key: topology.kubernetes.io/zone
+                      operator: In
+                      values: [ap-south-1a]
   workspaces:
     - name: test-source
       emptyDir: {}
