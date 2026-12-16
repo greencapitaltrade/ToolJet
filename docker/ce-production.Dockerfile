@@ -46,7 +46,7 @@ RUN npm --prefix server prune --omit=dev
 # server/builtin-packs, which the server serves to every workspace like native widgets.
 COPY ./cli/ ./cli/
 COPY ./packs/ ./packs/
-RUN npm --prefix cli ci --include=dev && npm --prefix cli run build && node packs/build-builtin.mjs --install
+RUN npm --prefix cli ci --include=dev && npm --prefix cli run build && node packs/build-builtin.mjs --install && rm -rf /root/.npm /app/frontend/node_modules /app/cli /app/packs
 
 FROM debian:12
 
