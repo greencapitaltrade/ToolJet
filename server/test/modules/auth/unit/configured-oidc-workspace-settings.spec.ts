@@ -47,8 +47,8 @@ describe('Workspace Login managed OIDC settings', () => {
       .mockResolvedValueOnce([stored('legacy', true)])
       .mockResolvedValueOnce([{ found: false }])
       .mockResolvedValueOnce([{ found: true }]);
-    await expect(resolveWorkspaceOidc(managedWorkspace)).resolves.toMatchObject({ clientId: 'previous-client' });
     await expect(resolveWorkspaceOidc(managedWorkspace)).resolves.toBeNull();
+    await expect(resolveWorkspaceOidc(managedWorkspace)).resolves.toMatchObject({ clientId: 'previous-client' });
     const active = await resolveWorkspaceOidc(managedWorkspace);
     expect(active).toMatchObject({ workspaceId: managedWorkspace, clientId: 'legacy', revision });
     await expect(workspaceOidcReturnPath('/applications/unrelated', active)).resolves.toBe('/');
