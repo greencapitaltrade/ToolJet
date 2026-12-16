@@ -274,6 +274,17 @@ describe('Configured CE OIDC', () => {
     expect(sessions.generateLoginResultPayload).not.toHaveBeenCalled();
   });
 
+  it('does not provision a user from a workspace-controlled issuer', async () => {
+    const { service, manager, auth } = prepareAccount(undefined, true);
+    manager.findOne.mockResolvedValueOnce(null);
+
+    await expect(service.establishSession(
+      null, workspaceId, { issuer: 'https://other.example.test', sub: 'new', claims: {} }, 'new@example.test'
+    )).rejects.toThrow(UnauthorizedException);
+
+    expect(auth.createNewSsoWorkspaceUser).not.toHaveBeenCalled();
+  });
+
   it('does not add a new OIDC user when workspace signup is disabled', async () => {
     const { service, manager, sessions, auth } = prepareAccount();
     manager.findOne.mockResolvedValueOnce(null);

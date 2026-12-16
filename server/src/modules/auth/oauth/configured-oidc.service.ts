@@ -2,7 +2,7 @@ import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/co
 import type { Request, Response } from 'express';
 import { generators, Issuer } from 'openid-client';
 import { randomUUID } from 'node:crypto';
-import type { EntityManager } from 'typeorm';
+import { Raw, type EntityManager } from 'typeorm';
 import { validate as isUuid } from 'uuid';
 import { User } from '@entities/user.entity';
 import { dbTransactionWrap } from '@helpers/database.helper';
@@ -20,6 +20,7 @@ import {
 } from './repository/sso-response.repository';
 import {
   getConfiguredOidcLocation,
+  getConfiguredOidcSettings,
   isHttpsUrl,
   type ConfiguredOidcSettings,
 } from './configured-oidc.config';
@@ -87,10 +88,10 @@ export class ConfiguredOidcService {
         throw new UnauthorizedException();
       }
 
-      const email = claims.email_verified === true && typeof claims.email === 'string'
+      const verifiedEmail = claims.email_verified === true && typeof claims.email === 'string'
         ? claims.email.trim().toLowerCase()
         : undefined;
-      if (email && !isEmail(email)) throw new UnauthorizedException();
+      const email = verifiedEmail && isEmail(verifiedEmail) ? verifiedEmail : undefined;
       const returnTo = await workspaceOidcReturnPath(flow.returnTo, settings);
       const active = await resolveWorkspaceOidc(settings.workspaceId);
       if (!active || active.revision !== settings.revision) {
@@ -122,8 +123,11 @@ export class ConfiguredOidcService {
         },
       });
       if (!user && !boundUserId && email && workspace.enableSignUp) {
-        if (!isValidDomain(email, workspace.domain)) throw new UnauthorizedException();
-        const globalUser = await manager.findOne(User, { where: { email } });
+        if (identity.issuer !== getConfiguredOidcSettings()?.issuer) throw new UnauthorizedException();
+        if (!isValidDomain(email, workspace.domain?.toLowerCase())) throw new UnauthorizedException();
+        const globalUser = await manager.findOne(User, {
+          where: { email: Raw((column) => `LOWER(${column}) = :email`, { email }) },
+        });
         // A second workspace must not rewrite or reactivate a pre-existing account.
         if (globalUser) throw new UnauthorizedException();
         const firstName = typeof identity.claims.given_name === 'string' && identity.claims.given_name.trim()

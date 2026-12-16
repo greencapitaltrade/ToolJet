@@ -11,7 +11,7 @@ Register the callback at `<ToolJet origin>/sso/thor`. For a subpath deployment a
 
 ## Workspace Login
 
-A workspace administrator enters the provider issuer and public client ID in **Workspace Settings → Workspace Login → OpenID Connect**. A workspace without an enabled selection keeps its existing login methods. The browser receives the ID token and posts it to ToolJet; ToolJet validates it against the provider's public keys, the one-time state and nonce, then checks active membership in that workspace.
+A workspace administrator enters the provider issuer and public client ID in **Workspace Settings → Workspace Login → OpenID Connect**. A workspace without an enabled selection keeps its existing login methods. The browser receives the ID token and posts it to ToolJet; ToolJet validates it against the provider's public keys, the one-time state and nonce, then checks active membership in that workspace. If workspace signup is enabled, the deployment's trusted default issuer may create a new end-user account from a verified email that matches the workspace domain policy. Existing instance accounts still need an active membership; signup never links or updates them.
 
 ### Rolling upgrade
 
