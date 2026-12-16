@@ -22,7 +22,13 @@ spec:
           effect: NoSchedule
   workspaces:
     - name: test-source
-      emptyDir: {}
+      volumeClaimTemplate:
+        spec:
+          storageClassName: managed-csi
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 10Gi
   pipelineSpec:
     workspaces:
       - name: test-source
@@ -71,6 +77,7 @@ spec:
                 requests:
                   cpu: 200m
                   memory: 4Gi
+                  ephemeral-storage: 1Gi
                 limits:
                   memory: 8Gi
       - name: build
