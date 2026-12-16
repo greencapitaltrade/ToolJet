@@ -21,7 +21,7 @@ describe('Configured CE OIDC', () => {
   };
 
   beforeEach(() => {
-    jest.replaceProperty(process, 'env', { ...process.env, ...environment, TOOLJET_OIDC_CONNECTORS: undefined });
+    jest.replaceProperty(process, 'env', { ...process.env, ...environment });
     jest.spyOn(database, 'getDBConnection').mockReturnValue({ query: jest.fn().mockResolvedValue([]) } as never);
   });
   afterEach(() => jest.restoreAllMocks());
@@ -161,13 +161,10 @@ describe('Configured CE OIDC', () => {
     ).resolves.toBe('/applications/portfolio#overview');
   });
 
-  it('routes a new workspace callback from its stored registration and rejects it after withdrawal', async () => {
+  it('routes another workspace callback through its enabled login and rejects it after withdrawal', async () => {
     const otherWorkspace = '94db67ea-e2e7-47ba-9d92-95cab041e726';
     const revision = '0be608e4-c342-4d44-8e70-52e863aaa964';
-    const registration = { issuer, client_id: 'other-client', enabled: true, revision };
-    process.env.TOOLJET_OIDC_CONNECTORS = JSON.stringify({
-      [otherWorkspace]: { issuer, clientId: registration.client_id, clientSecretEnv: 'TOOLJET_OIDC_CLIENT_SECRET' },
-    });
+    const registration = { issuer, client_id: environment.TOOLJET_OIDC_CLIENT_ID, enabled: true, revision };
     const query = jest.fn().mockImplementation(async (sql: string) => {
       return sql.includes('SELECT EXISTS') ? [{ found: true }] : [registration];
     });

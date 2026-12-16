@@ -1,11 +1,10 @@
-import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { validate as isUuid } from 'uuid';
 import { getDBConnection } from '@helpers/database.helper';
 import {
   type ConfiguredOidcSettings,
   getConfiguredOidcSettings,
-  getManagedOidcRegistrations,
   oidcReturnPath,
 } from './configured-oidc.config';
 
@@ -18,9 +17,14 @@ export enum WorkspaceOidcMode {
 }
 
 export async function ensureWorkspaceOidcStorage(): Promise<void> {
-  if (getConfiguredOidcSettings() || getManagedOidcRegistrations().size > 0) {
+  if (getConfiguredOidcSettings()) {
     await getDBConnection().query('SELECT 1 FROM configured_oidc_workspace_settings LIMIT 0');
   }
+}
+
+function registrationFor(workspaceId: string): ConfiguredOidcSettings | null {
+  const configured = getConfiguredOidcSettings();
+  return configured ? { ...configured, workspaceId } : null;
 }
 
 async function getSavedRegistration(workspaceId: string): Promise<SavedRegistration | undefined> {
@@ -40,10 +44,9 @@ export async function resolveWorkspaceOidc(
 ): Promise<ActiveOidcRegistration | null> {
   if (!workspaceId || !isUuid(workspaceId)) return null;
   workspaceId = workspaceId.toLowerCase();
-  const legacy = getConfiguredOidcSettings();
-  const fallback = legacy?.workspaceId === workspaceId ? legacy : null;
-  const registration = getManagedOidcRegistrations().get(workspaceId) ?? fallback;
+  const registration = registrationFor(workspaceId);
   if (!registration) return null;
+  const fallback = getConfiguredOidcSettings()?.workspaceId === workspaceId ? registration : null;
 
   const saved = await getSavedRegistration(workspaceId);
   if (!saved) return fallback;
@@ -53,7 +56,7 @@ export async function resolveWorkspaceOidc(
 }
 
 export async function describeWorkspaceOidc(workspaceId: string) {
-  const registration = getManagedOidcRegistrations().get(workspaceId);
+  const registration = registrationFor(workspaceId);
   if (!registration) return null;
   const saved = await getSavedRegistration(workspaceId);
   const legacy = getConfiguredOidcSettings()?.workspaceId === workspaceId;
@@ -64,14 +67,13 @@ export async function describeWorkspaceOidc(workspaceId: string) {
     redirectUri: registration.redirectUri,
     enabled: saved ? saved.enabled && matches(saved, registration) : legacy,
     usingDeploymentDefault: !saved,
-    canEdit: process.env.TOOLJET_OIDC_WORKSPACE_SETTINGS_ENABLED === 'true',
+    canEdit: true,
   };
 }
 
 export async function setWorkspaceOidc(workspaceId: string, mode: WorkspaceOidcMode) {
-  const registration = getManagedOidcRegistrations().get(workspaceId);
+  const registration = registrationFor(workspaceId);
   if (!registration) throw new NotFoundException();
-  if (process.env.TOOLJET_OIDC_WORKSPACE_SETTINGS_ENABLED !== 'true') throw new ServiceUnavailableException();
 
   const manager = getDBConnection();
   if (mode === WorkspaceOidcMode.DEFAULT) {

@@ -61,61 +61,6 @@ export function getConfiguredOidcSettings(env = process.env): ConfiguredOidcSett
   return { issuer, clientId, clientSecret, workspaceId: workspaceId.toLowerCase(), ...location };
 }
 
-export function getManagedOidcRegistrations(env = process.env): Map<string, ConfiguredOidcSettings> {
-  const registrations = new Map<string, ConfiguredOidcSettings>();
-  if (!isCommunityEdition(env) || env.TOOLJET_OIDC_CONNECTORS === undefined) return registrations;
-
-  const legacy = getConfiguredOidcSettings(env);
-  const location = getConfiguredOidcLocation(env);
-  const usedClients = new Set(legacy ? [JSON.stringify([legacy.issuer, legacy.clientId])] : []);
-  const invalid = () => new Error('Invalid TOOLJET_OIDC_CONNECTORS configuration');
-  let mapping: unknown;
-  try {
-    mapping = JSON.parse(env.TOOLJET_OIDC_CONNECTORS);
-  } catch {
-    throw invalid();
-  }
-  if (!location || !mapping || typeof mapping !== 'object' || Array.isArray(mapping)) throw invalid();
-
-  for (const [key, entry] of Object.entries(mapping)) {
-    if (
-      !isUuid(key) ||
-      !entry ||
-      typeof entry !== 'object' ||
-      Array.isArray(entry) ||
-      Object.keys(entry).length !== 3
-    ) {
-      throw invalid();
-    }
-    const workspaceId = key.toLowerCase();
-    const { issuer, clientId, clientSecretEnv } = entry as Record<string, unknown>;
-    if (
-      typeof issuer !== 'string' ||
-      !isHttpsUrl(issuer) ||
-      new URL(issuer).search ||
-      typeof clientId !== 'string' ||
-      !clientId.trim() ||
-      typeof clientSecretEnv !== 'string' ||
-      !/^TOOLJET_OIDC_CLIENT_SECRET(?:_[A-Z0-9_]+)?$/.test(clientSecretEnv) ||
-      !env[clientSecretEnv] ||
-      registrations.has(workspaceId)
-    ) {
-      throw invalid();
-    }
-    const clientSecret = env[clientSecretEnv];
-    const client = JSON.stringify([issuer, clientId]);
-    if (legacy?.workspaceId === workspaceId) {
-      if (issuer !== legacy.issuer || clientId !== legacy.clientId || clientSecret !== legacy.clientSecret)
-        throw invalid();
-    } else if (usedClients.has(client)) {
-      throw invalid();
-    }
-    usedClients.add(client);
-    registrations.set(workspaceId, { issuer, clientId, clientSecret, workspaceId, ...location });
-  }
-  return registrations;
-}
-
 export function oidcReturnPath(value: unknown, settings: OidcLocation): string {
   const fallback = `${settings.subpath}/`;
   if (typeof value !== 'string' || !value.startsWith('/') || value.includes('\\')) return fallback;
