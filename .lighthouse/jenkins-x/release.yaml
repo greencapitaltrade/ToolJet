@@ -32,7 +32,7 @@ spec:
           resources:
             # override requests for the pod here
             requests:
-              cpu: 400m
+              cpu: 200m
               memory: 512Mi
         - name: check-registry
           resources: {}
@@ -61,7 +61,7 @@ spec:
               --destination="$PUSH_CONTAINER_REGISTRY/$DOCKER_REGISTRY_ORG/$app_name:$VERSION"
           resources:
             requests:
-              cpu: '1'
+              cpu: 500m
               memory: 4Gi
             limits:
               memory: 8Gi
