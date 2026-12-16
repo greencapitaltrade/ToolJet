@@ -4,6 +4,8 @@ import { Issuer } from 'openid-client';
 import { ConfiguredOidcService } from '@modules/auth/oauth/configured-oidc.service';
 import { getConfiguredOidcSettings, oidcReturnPath } from '@modules/auth/oauth/configured-oidc.config';
 import { SSOResponseRepository } from '@modules/auth/oauth/repository/sso-response.repository';
+import { AuthUtilService } from '@modules/auth/util.service';
+import { User } from '@entities/user.entity';
 
 /** @group platform */
 describe('Configured CE OIDC', () => {
@@ -240,25 +242,36 @@ describe('Configured CE OIDC', () => {
       findOrganization: jest.fn().mockResolvedValue(workspace),
       generateLoginResultPayload: jest.fn(),
     };
-    const auth = { findOrCreateUser: jest.fn().mockResolvedValue(user) };
+    const auth = { createNewSsoWorkspaceUser: jest.fn().mockResolvedValue(user) };
     const service = new ConfiguredOidcService(null, sessions as never, auth as never);
     return { workspace, user, manager, sessions, auth, service };
   };
 
   it('adds a verified new OIDC user only when workspace signup is enabled', async () => {
     const { service, user, manager, sessions, auth } = prepareAccount(undefined, true);
-    manager.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(user);
+    manager.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(user);
     manager.query.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ user_id: user.id }]);
     const identity = { issuer, sub: 'new-subject', claims: { iss: issuer, sub: 'new-subject', given_name: 'New' } };
 
     await service.establishSession(null, workspaceId, identity, 'new@example.test');
 
-    expect(auth.findOrCreateUser).toHaveBeenCalledWith(
+    expect(auth.createNewSsoWorkspaceUser).toHaveBeenCalledWith(
       expect.objectContaining({ email: 'new@example.test', firstName: 'New' }),
       expect.objectContaining({ id: workspaceId }),
       manager
     );
     expect(sessions.generateLoginResultPayload).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not rewrite a global account when OIDC signup targets another workspace', async () => {
+    const { service, manager, auth, sessions } = prepareAccount(undefined, true);
+    manager.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'another-workspace-user' });
+
+    await expect(service.establishSession(null, workspaceId, { issuer, sub: 'new', claims: {} }, 'user@example.test'))
+      .rejects.toThrow(UnauthorizedException);
+
+    expect(auth.createNewSsoWorkspaceUser).not.toHaveBeenCalled();
+    expect(sessions.generateLoginResultPayload).not.toHaveBeenCalled();
   });
 
   it('does not add a new OIDC user when workspace signup is disabled', async () => {
@@ -268,8 +281,37 @@ describe('Configured CE OIDC', () => {
     await expect(service.establishSession(null, workspaceId, { issuer, sub: 'new', claims: {} }, 'new@example.test'))
       .rejects.toThrow(UnauthorizedException);
 
-    expect(auth.findOrCreateUser).not.toHaveBeenCalled();
+    expect(auth.createNewSsoWorkspaceUser).not.toHaveBeenCalled();
     expect(sessions.generateLoginResultPayload).not.toHaveBeenCalled();
+  });
+
+  it('provisions a new SSO user with an insert and end-user workspace membership', async () => {
+    const auth = Object.create(AuthUtilService.prototype) as AuthUtilService;
+    const save = jest.fn().mockResolvedValue({ id: 'new-user' });
+    const manager = { create: jest.fn((_entity, fields) => fields), save };
+    const createOne = jest.fn();
+    const attachUserGroup = jest.fn();
+    Object.assign(auth, {
+      checkUserBanned: jest.fn(),
+      organizationUsersRepository: { createOne },
+      organizationUsersUtilService: { attachUserGroup },
+    });
+
+    await auth.createNewSsoWorkspaceUser(
+      { firstName: 'New', lastName: 'User', email: 'new@example.test', sso: 'openid' as never },
+      { id: workspaceId },
+      manager as never
+    );
+
+    expect(save).toHaveBeenCalledWith(User, expect.objectContaining({
+      email: 'new@example.test',
+      role: 'end-user',
+      defaultOrganizationId: workspaceId,
+    }));
+    expect(createOne).toHaveBeenCalledWith(
+      { id: 'new-user' }, expect.objectContaining({ id: workspaceId }), false, manager, 'signup'
+    );
+    expect(attachUserGroup).toHaveBeenCalledWith(['end-user'], workspaceId, 'new-user', false, manager);
   });
 
   it('uses an existing issuer/subject binding even if the provider email changes', async () => {

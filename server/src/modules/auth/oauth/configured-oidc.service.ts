@@ -9,6 +9,8 @@ import { dbTransactionWrap } from '@helpers/database.helper';
 import { SessionUtilService } from '@modules/session/util.service';
 import { AuthUtilService } from '@modules/auth/util.service';
 import { SSOType } from '@entities/sso_config.entity';
+import { isValidDomain } from '@helpers/utils.helper';
+import { isEmail } from 'class-validator';
 import { USER_STATUS, WORKSPACE_USER_STATUS } from '@modules/users/constants/lifecycle';
 import {
   CONFIGURED_OIDC_FLOW,
@@ -85,7 +87,10 @@ export class ConfiguredOidcService {
         throw new UnauthorizedException();
       }
 
-      const email = claims.email_verified === true && typeof claims.email === 'string' ? claims.email : undefined;
+      const email = claims.email_verified === true && typeof claims.email === 'string'
+        ? claims.email.trim().toLowerCase()
+        : undefined;
+      if (email && !isEmail(email)) throw new UnauthorizedException();
       const returnTo = await workspaceOidcReturnPath(flow.returnTo, settings);
       const active = await resolveWorkspaceOidc(settings.workspaceId);
       if (!active || active.revision !== settings.revision) {
@@ -117,11 +122,15 @@ export class ConfiguredOidcService {
         },
       });
       if (!user && !boundUserId && email && workspace.enableSignUp) {
+        if (!isValidDomain(email, workspace.domain)) throw new UnauthorizedException();
+        const globalUser = await manager.findOne(User, { where: { email } });
+        // A second workspace must not rewrite or reactivate a pre-existing account.
+        if (globalUser) throw new UnauthorizedException();
         const firstName = typeof identity.claims.given_name === 'string' && identity.claims.given_name.trim()
           ? identity.claims.given_name.trim()
           : email.split('@')[0];
         const lastName = typeof identity.claims.family_name === 'string' ? identity.claims.family_name.trim() : '';
-        await this.auth.findOrCreateUser({ firstName, lastName, email, sso: SSOType.OPENID }, workspace, manager);
+        await this.auth.createNewSsoWorkspaceUser({ firstName, lastName, email, sso: SSOType.OPENID }, workspace, manager);
         user = await manager.findOne(User, {
           where: {
             email,

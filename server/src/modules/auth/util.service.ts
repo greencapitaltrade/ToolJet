@@ -208,6 +208,37 @@ export class AuthUtilService implements IAuthUtilService {
     return user;
   }
 
+  async createNewSsoWorkspaceUser(
+    { firstName, lastName, email, sso }: { firstName: string; lastName: string; email: string; sso: SSOType },
+    organization: DeepPartial<Organization>,
+    manager: EntityManager
+  ): Promise<User> {
+    await this.checkUserBanned(email);
+    const { source, status } = getUserStatusAndSource(lifecycleEvents.USER_SSO_ACTIVATE, sso);
+    // Insert only: an OIDC workspace must never modify an existing instance account.
+    const user = await manager.save(User, manager.create(User, {
+      firstName,
+      lastName,
+      email,
+      source: source || sso,
+      status,
+      password: uuid.v4(),
+      role: USER_ROLE.END_USER,
+      defaultOrganizationId: organization.id,
+    }));
+    await this.organizationUsersRepository.createOne(
+      user,
+      organization,
+      false,
+      manager,
+      WORKSPACE_USER_SOURCE.SIGNUP
+    );
+    await this.organizationUsersUtilService.attachUserGroup(
+      [USER_ROLE.END_USER], organization.id, user.id, false, manager
+    );
+    return user;
+  }
+
   async getSSOConfigs(ssoType: SSOType.GOOGLE | SSOType.GIT): Promise<Partial<SSOConfigs>> {
     switch (ssoType) {
       case SSOType.GOOGLE:
