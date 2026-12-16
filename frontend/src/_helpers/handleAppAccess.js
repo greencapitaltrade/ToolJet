@@ -1,6 +1,6 @@
 import { organizationService, authenticationService, appsService } from '@/_services';
 import { safelyParseJSON } from '@/_helpers/utils';
-import { getSubpath, getQueryParams, redirectToErrorPage } from '@/_helpers/routes';
+import { getPathname, getSubpath, getQueryParams, redirectToErrorPage } from '@/_helpers/routes';
 import { getEnvironmentAccessFromPermissions, getSafeEnvironment } from '@/_helpers/environmentAccess';
 import _ from 'lodash';
 import queryString from 'query-string';
@@ -107,9 +107,14 @@ export const handleError = (componentType, error, redirectPath, editPermission, 
           }
           // For unauthenticated app viewer URLs, redirect to app-scoped login preserving the original URL
           if (appSlug && componentType === 'viewer') {
+            const pathname = getPathname(null, true);
+            const appPath = `/applications/${appSlug}`;
+            const canonicalPathname =
+              pathname === appPath || pathname?.startsWith(`${appPath}/`) ? pathname : appPath;
+            const canonicalRedirectPath = `${canonicalPathname}${window.location.search}`;
             const redirectParam =
-              redirectPath && redirectPath !== `/applications/${appSlug}`
-                ? `?redirectTo=${encodeURIComponent(redirectPath)}`
+              canonicalRedirectPath !== appPath
+                ? `?redirectTo=${encodeURIComponent(canonicalRedirectPath)}`
                 : '';
             window.location = `${subpath}/applications/${appSlug}/login${redirectParam}`;
             return;

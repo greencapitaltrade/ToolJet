@@ -72,7 +72,7 @@ spec:
             requests:
               cpu: 500m
               memory: 4Gi
-              ephemeral-storage: 5Gi
+              ephemeral-storage: 16Gi
             limits:
               memory: 8Gi
         - name: promote-changelog
