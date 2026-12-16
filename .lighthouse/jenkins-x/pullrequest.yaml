@@ -17,7 +17,13 @@ spec:
     - name: test-source
       emptyDir: {}
     - name: build-source
-      emptyDir: {}
+      volumeClaimTemplate:
+        spec:
+          storageClassName: managed-csi
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 10Gi
   pipelineSpec:
     workspaces:
       - name: test-source
@@ -67,6 +73,7 @@ spec:
                 requests:
                   cpu: 200m
                   memory: 4Gi
+                  ephemeral-storage: 1Gi
                 limits:
                   memory: 8Gi
       - name: build
@@ -95,5 +102,6 @@ spec:
                 requests:
                   cpu: 600m
                   memory: 8Gi
+                  ephemeral-storage: 5Gi
                 limits:
                   memory: 10Gi
