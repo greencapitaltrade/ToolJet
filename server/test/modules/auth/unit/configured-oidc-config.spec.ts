@@ -12,9 +12,11 @@ describe('Configured CE OIDC client', () => {
     TOOLJET_OIDC_CLIENT_SECRET: 'fixture-secret',
   };
 
-  it('requires complete HTTPS credentials', () => {
+  it('requires a public client ID and HTTPS issuer without a ToolJet client secret', () => {
     expect(getConfiguredOidcSettings(environment)).toMatchObject({ clientId: 'staff', workspaceId });
-    expect(getConfiguredOidcSettings({ ...environment, TOOLJET_OIDC_CLIENT_SECRET: '' })).toBeNull();
+    expect(getConfiguredOidcSettings({ ...environment, TOOLJET_OIDC_CLIENT_SECRET: '' })).toEqual(
+      getConfiguredOidcSettings(environment)
+    );
     expect(getConfiguredOidcSettings({ ...environment, TOOLJET_OIDC_ISSUER: 'http://accounts.example.test' })).toBeNull();
   });
 

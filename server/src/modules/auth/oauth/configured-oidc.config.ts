@@ -3,7 +3,6 @@ import { validate as isUuid } from 'uuid';
 export type ConfiguredOidcSettings = {
   issuer: string;
   clientId: string;
-  clientSecret: string;
   workspaceId: string;
   origin: string;
   subpath: string;
@@ -34,7 +33,7 @@ export function getConfiguredOidcLocation(env = process.env): OidcLocation | nul
   return {
     origin: base.origin,
     subpath,
-    redirectUri: `${base.origin}${subpath}/api/oauth/oidc/callback`,
+    redirectUri: `${base.origin}${subpath}/sso/thor`,
   };
 }
 
@@ -43,7 +42,6 @@ export function getConfiguredOidcSettings(env = process.env): ConfiguredOidcSett
   const {
     TOOLJET_OIDC_ISSUER: issuer,
     TOOLJET_OIDC_CLIENT_ID: clientId,
-    TOOLJET_OIDC_CLIENT_SECRET: clientSecret,
     TOOLJET_OIDC_WORKSPACE_ID: workspaceId,
   } = env;
   const location = getConfiguredOidcLocation(env);
@@ -53,12 +51,11 @@ export function getConfiguredOidcSettings(env = process.env): ConfiguredOidcSett
     !isHttpsUrl(issuer) ||
     new URL(issuer).search ||
     !clientId ||
-    !clientSecret ||
     !isUuid(workspaceId)
   ) {
     return null;
   }
-  return { issuer, clientId, clientSecret, workspaceId: workspaceId.toLowerCase(), ...location };
+  return { issuer, clientId, workspaceId: workspaceId.toLowerCase(), ...location };
 }
 
 export function oidcReturnPath(value: unknown, settings: OidcLocation): string {

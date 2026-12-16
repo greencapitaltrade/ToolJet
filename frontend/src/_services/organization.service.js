@@ -116,12 +116,12 @@ function editOrganizationConfigs(params) {
   return fetch(`${config.apiUrl}/login-configs/organization-sso`, requestOptions).then(handleResponse);
 }
 
-function setManagedOidc(workspaceId, mode) {
+function setManagedOidc(workspaceId, mode, issuer, clientId) {
   return fetch(`${config.apiUrl}/login-configs/organization/managed-oidc`, {
     method: 'PATCH',
     headers: authHeader(false, workspaceId),
     credentials: 'include',
-    body: JSON.stringify({ mode }),
+    body: JSON.stringify({ mode, issuer, clientId }),
   }).then(handleResponse);
 }
 

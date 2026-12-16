@@ -3,15 +3,15 @@
 The existing default registration uses these deployment settings:
 
 - `TOOLJET_OIDC_ISSUER` is the provider's declared issuer URL.
-- `TOOLJET_OIDC_CLIENT_ID` and `TOOLJET_OIDC_CLIENT_SECRET` are the registered confidential client credentials.
+- `TOOLJET_OIDC_CLIENT_ID` is the existing workspace's public client ID. ToolJet does not use a client secret for this flow.
 - `TOOLJET_OIDC_WORKSPACE_ID` is the ToolJet workspace UUID.
 - `TOOLJET_HOST` is the public HTTPS origin. Set `SUB_PATH` for a subpath deployment.
 
-Register the callback at `<ToolJet origin>/api/oauth/oidc/callback`. For a subpath deployment at `/tools/`, the callback is `<ToolJet origin>/tools/api/oauth/oidc/callback`. The provider must support Authorization Code with S256 PKCE, `client_secret_basic`, and RS256 ID tokens. The sign-in button is available on the configured workspace login and app sign-in screens. An app can start the same flow through `GET /api/oauth/oidc/start?returnTo=/applications/<app-slug>`.
+Register the callback at `<ToolJet origin>/sso/thor`. For a subpath deployment at `/tools/`, the callback is `<ToolJet origin>/tools/sso/thor`. The provider must support OIDC `id_token` response type and RS256 ID tokens. The sign-in button is available on the configured workspace login and app sign-in screens. An app can start the same flow through `GET /api/oauth/oidc/start?returnTo=/applications/<app-slug>`.
 
 ## Workspace Login
 
-The server keeps the confidential OIDC client secret in its secret store. A workspace administrator can enable that client for their workspace in **Workspace Settings → Workspace Login → OpenID Connect**. The selection is stored with the workspace login settings. A workspace without an enabled selection keeps its existing login methods. The shared callback reads the selected workspace and activation revision from the one-time challenge, then checks active membership in that workspace.
+A workspace administrator enters the provider issuer and public client ID in **Workspace Settings → Workspace Login → OpenID Connect**. A workspace without an enabled selection keeps its existing login methods. The browser receives the ID token and posts it to ToolJet; ToolJet validates it against the provider's public keys, the one-time state and nonce, then checks active membership in that workspace.
 
 ### Rolling upgrade
 

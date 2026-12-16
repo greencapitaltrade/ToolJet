@@ -40,14 +40,14 @@ describe('Workspace Login managed OIDC settings', () => {
     expect(connection.query).toHaveBeenCalledTimes(3);
   });
 
-  it('rejects a disabled or stale binding and scopes saved app returns to the resolved workspace', async () => {
+  it('rejects a disabled binding and scopes saved app returns to the resolved workspace', async () => {
     connection.query
       .mockResolvedValueOnce([stored('legacy', false)])
       .mockResolvedValueOnce([stored('previous-client', true)])
       .mockResolvedValueOnce([stored('legacy', true)])
       .mockResolvedValueOnce([{ found: false }])
       .mockResolvedValueOnce([{ found: true }]);
-    await expect(resolveWorkspaceOidc(managedWorkspace)).resolves.toBeNull();
+    await expect(resolveWorkspaceOidc(managedWorkspace)).resolves.toMatchObject({ clientId: 'previous-client' });
     await expect(resolveWorkspaceOidc(managedWorkspace)).resolves.toBeNull();
     const active = await resolveWorkspaceOidc(managedWorkspace);
     expect(active).toMatchObject({ workspaceId: managedWorkspace, clientId: 'legacy', revision });
@@ -77,7 +77,7 @@ describe('Workspace Login managed OIDC settings', () => {
       usingDeploymentDefault: true,
     });
     expect(connection.query).toHaveBeenNthCalledWith(
-      2,
+      3,
       'DELETE FROM configured_oidc_workspace_settings WHERE workspace_id = $1',
       [legacyWorkspace]
     );
@@ -88,23 +88,37 @@ describe('Workspace Login managed OIDC settings', () => {
     await expect(resolveWorkspaceOidc()).resolves.toBeNull();
   });
 
-  it('enables the existing server OIDC client from another workspace login without connector env config', async () => {
-    connection.query.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([stored('legacy', true)]);
+  it('saves the public client ID in Workspace Login without connector env config', async () => {
+    connection.query
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([stored('vn-browser-client', true)]);
 
     await expect(describeWorkspaceOidc(managedWorkspace)).resolves.toMatchObject({
       workspaceId: managedWorkspace,
-      clientId: 'legacy',
+      clientId: '',
       enabled: false,
       canEdit: true,
     });
-    await expect(setWorkspaceOidc(managedWorkspace, WorkspaceOidcMode.ENABLED)).resolves.toMatchObject({
+    await expect(setWorkspaceOidc(managedWorkspace, WorkspaceOidcMode.ENABLED, issuer, 'vn-browser-client')).resolves.toMatchObject({
       workspaceId: managedWorkspace,
       enabled: true,
     });
     expect(connection.query).toHaveBeenNthCalledWith(
-      2,
+      3,
       expect.stringContaining('INSERT INTO configured_oidc_workspace_settings'),
-      [managedWorkspace, issuer, 'legacy', true, expect.any(String)]
+      [managedWorkspace, issuer, 'vn-browser-client', true, expect.any(String)]
     );
+  });
+
+  it('uses an issuer and public client ID saved in Workspace Login without a deployment client secret', async () => {
+    connection.query.mockResolvedValue([stored('vn-browser-client', true)]);
+    await expect(resolveWorkspaceOidc(managedWorkspace)).resolves.toMatchObject({
+      workspaceId: managedWorkspace,
+      issuer,
+      clientId: 'vn-browser-client',
+      revision,
+    });
   });
 });

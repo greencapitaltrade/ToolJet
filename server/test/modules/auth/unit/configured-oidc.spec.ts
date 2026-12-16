@@ -28,14 +28,16 @@ describe('Configured CE OIDC', () => {
 
   it('enables CE only with a full, pinned HTTPS configuration', () => {
     expect(getConfiguredOidcSettings({ ...environment, TOOLJET_EDITION: 'ee' })).toBeNull();
-    expect(getConfiguredOidcSettings({ ...environment, TOOLJET_OIDC_CLIENT_SECRET: '' })).toBeNull();
+    expect(getConfiguredOidcSettings({ ...environment, TOOLJET_OIDC_CLIENT_SECRET: '' })).toEqual(
+      getConfiguredOidcSettings(environment)
+    );
     expect(
       getConfiguredOidcSettings({ ...environment, TOOLJET_OIDC_ISSUER: 'http://accounts.example.test' })
     ).toBeNull();
     expect(getConfiguredOidcSettings(environment)).toMatchObject({
       issuer,
       workspaceId,
-      redirectUri: 'https://tools.example.test/api/oauth/oidc/callback',
+      redirectUri: 'https://tools.example.test/sso/thor',
     });
   });
 
@@ -52,7 +54,7 @@ describe('Configured CE OIDC', () => {
   const prepareService = () => {
     const client = {
       authorizationUrl: jest.fn().mockReturnValue('https://accounts.example.test/authorize'),
-      callbackParams: jest.fn().mockReturnValue({ code: 'provider-code', state }),
+      callbackParams: jest.fn().mockReturnValue({ id_token: 'provider-token', state }),
       callback: jest.fn().mockResolvedValue({
         claims: () => ({
           sub: '123',
@@ -65,7 +67,7 @@ describe('Configured CE OIDC', () => {
       }),
       issuer: { issuer },
     };
-    const request = { cookies: { tj_oidc_flow: flowId }, query: { code: 'provider-code', state } };
+    const request = { cookies: { tj_oidc_flow: flowId }, body: { id_token: 'provider-token', state } };
     const response = { cookie: jest.fn(), clearCookie: jest.fn() };
     const consume = jest.fn().mockResolvedValue({
       nonce: 'provider-nonce',
@@ -91,7 +93,7 @@ describe('Configured CE OIDC', () => {
     return { service, client, challenges, response, request, consume, discover, establishSession };
   };
 
-  it('sets a browser-bound cookie and uses S256 PKCE, state and nonce', async () => {
+  it('sets a browser-bound cookie and requests only a nonce-bound ID token', async () => {
     const { service, client, challenges, response } = prepareService();
 
     await expect(service.start(response as never, '/applications/portfolio')).resolves.toBe(
@@ -105,9 +107,7 @@ describe('Configured CE OIDC', () => {
     );
     expect(client.authorizationUrl).toHaveBeenCalledWith(
       expect.objectContaining({
-        response_type: 'code',
-        code_challenge_method: 'S256',
-        code_challenge: expect.any(String),
+        response_type: 'id_token',
         state: expect.any(String),
         nonce: expect.any(String),
       })
@@ -122,9 +122,9 @@ describe('Configured CE OIDC', () => {
 
     expect(consume).toHaveBeenCalledWith(flowId, state);
     expect(client.callback).toHaveBeenCalledWith(
-      'https://tools.example.test/api/oauth/oidc/callback',
-      { code: 'provider-code', state },
-      expect.objectContaining({ state, nonce: 'provider-nonce', code_verifier: 'private-verifier' })
+      'https://tools.example.test/sso/thor',
+      { id_token: 'provider-token', state },
+      expect.objectContaining({ state, nonce: 'provider-nonce', response_type: 'id_token' })
     );
     expect(establishSession).toHaveBeenCalledWith(
       response,
@@ -154,8 +154,7 @@ describe('Configured CE OIDC', () => {
 
     const callbackPod = prepareService();
     callbackPod.consume.mockResolvedValueOnce(JSON.parse(savedFlow));
-    callbackPod.request.query.state = startedState;
-    callbackPod.client.callbackParams.mockReturnValueOnce(callbackPod.request.query);
+    callbackPod.request.body.state = startedState;
     await expect(
       callbackPod.service.complete(callbackPod.request as never, callbackPod.response as never)
     ).resolves.toBe('/applications/portfolio#overview');
@@ -177,8 +176,7 @@ describe('Configured CE OIDC', () => {
 
     const callbackPod = prepareService();
     callbackPod.consume.mockResolvedValue(JSON.parse(savedFlow));
-    callbackPod.request.query.state = startedState;
-    callbackPod.client.callbackParams.mockReturnValue(callbackPod.request.query);
+    callbackPod.request.body.state = startedState;
     await expect(
       callbackPod.service.complete(callbackPod.request as never, callbackPod.response as never)
     ).resolves.toBe('/applications/managed');
