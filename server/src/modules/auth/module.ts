@@ -27,6 +27,7 @@ import { EncryptionModule } from '@modules/encryption/module';
 import { CustomDomainsModule } from '@modules/custom-domains/module';
 import { ConfiguredOidcController } from './oauth/configured-oidc.controller';
 import { ConfiguredOidcService } from './oauth/configured-oidc.service';
+import { AuthUtilService as BaseAuthUtilService } from './util.service';
 
 @Module({})
 export class AuthModule extends SubModule {
@@ -99,6 +100,7 @@ export class AuthModule extends SubModule {
         RolesRepository,
         OrganizationUsersRepository,
         AuthUtilService,
+        ...(AuthUtilService === BaseAuthUtilService ? [] : [{ provide: BaseAuthUtilService, useExisting: AuthUtilService }]),
         OauthService,
         ConfiguredOidcService,
         SamlService,

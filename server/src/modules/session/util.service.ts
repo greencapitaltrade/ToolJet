@@ -678,7 +678,7 @@ export class SessionUtilService {
     return dbTransactionWrap(async (manager: EntityManager) => {
       const organization = await manager.findOneOrFail(Organization, {
         where: { id: slug },
-        select: ['id', 'slug', 'name', 'status'],
+        select: ['id', 'slug', 'name', 'status', 'enableSignUp', 'domain'],
       });
       if (organization && organization.status !== WORKSPACE_STATUS.ACTIVE)
         throw new BadRequestException('Organization is Archived');

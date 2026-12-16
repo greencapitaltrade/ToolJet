@@ -2,11 +2,15 @@ import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/co
 import type { Request, Response } from 'express';
 import { generators, Issuer } from 'openid-client';
 import { randomUUID } from 'node:crypto';
-import type { EntityManager } from 'typeorm';
+import { Raw, type EntityManager } from 'typeorm';
 import { validate as isUuid } from 'uuid';
 import { User } from '@entities/user.entity';
 import { dbTransactionWrap } from '@helpers/database.helper';
 import { SessionUtilService } from '@modules/session/util.service';
+import { AuthUtilService } from '@modules/auth/util.service';
+import { SSOType } from '@entities/sso_config.entity';
+import { isValidDomain } from '@helpers/utils.helper';
+import { isEmail } from 'class-validator';
 import { USER_STATUS, WORKSPACE_USER_STATUS } from '@modules/users/constants/lifecycle';
 import {
   CONFIGURED_OIDC_FLOW,
@@ -16,6 +20,7 @@ import {
 } from './repository/sso-response.repository';
 import {
   getConfiguredOidcLocation,
+  getConfiguredOidcSettings,
   isHttpsUrl,
   type ConfiguredOidcSettings,
 } from './configured-oidc.config';
@@ -27,7 +32,8 @@ const FLOW_COOKIE = 'tj_oidc_flow';
 export class ConfiguredOidcService {
   constructor(
     private readonly challenges: SSOResponseRepository,
-    private readonly sessions: SessionUtilService
+    private readonly sessions: SessionUtilService,
+    private readonly auth: AuthUtilService
   ) {}
 
   async start(response: Response, returnTo: unknown, workspaceId?: string): Promise<string> {
@@ -82,7 +88,10 @@ export class ConfiguredOidcService {
         throw new UnauthorizedException();
       }
 
-      const email = claims.email_verified === true && typeof claims.email === 'string' ? claims.email : undefined;
+      const verifiedEmail = claims.email_verified === true && typeof claims.email === 'string'
+        ? claims.email.trim().toLowerCase()
+        : undefined;
+      const email = verifiedEmail && isEmail(verifiedEmail) ? verifiedEmail : undefined;
       const returnTo = await workspaceOidcReturnPath(flow.returnTo, settings);
       const active = await resolveWorkspaceOidc(settings.workspaceId);
       if (!active || active.revision !== settings.revision) {
@@ -106,13 +115,34 @@ export class ConfiguredOidcService {
       const boundUserId = bindings[0]?.user_id;
       if (!boundUserId && !email) throw new UnauthorizedException();
 
-      const user = await manager.findOne(User, {
+      let user = await manager.findOne(User, {
         where: {
-          ...(boundUserId ? { id: boundUserId } : { email }),
+          ...(boundUserId ? { id: boundUserId } : { email: Raw((column) => `LOWER(${column}) = :email`, { email }) }),
           status: USER_STATUS.ACTIVE,
           organizationUsers: { organizationId: workspaceId, status: WORKSPACE_USER_STATUS.ACTIVE },
         },
       });
+      if (!user && !boundUserId && email && workspace.enableSignUp) {
+        if (identity.issuer !== getConfiguredOidcSettings()?.issuer) throw new UnauthorizedException();
+        if (!isValidDomain(email, workspace.domain?.toLowerCase())) throw new UnauthorizedException();
+        const globalUser = await manager.findOne(User, {
+          where: { email: Raw((column) => `LOWER(${column}) = :email`, { email }) },
+        });
+        // A second workspace must not rewrite or reactivate a pre-existing account.
+        if (globalUser) throw new UnauthorizedException();
+        const firstName = typeof identity.claims.given_name === 'string' && identity.claims.given_name.trim()
+          ? identity.claims.given_name.trim()
+          : email.split('@')[0];
+        const lastName = typeof identity.claims.family_name === 'string' ? identity.claims.family_name.trim() : '';
+        await this.auth.createNewSsoWorkspaceUser({ firstName, lastName, email, sso: SSOType.OPENID }, workspace, manager);
+        user = await manager.findOne(User, {
+          where: {
+            email,
+            status: USER_STATUS.ACTIVE,
+            organizationUsers: { organizationId: workspaceId, status: WORKSPACE_USER_STATUS.ACTIVE },
+          },
+        });
+      }
       if (!user) throw new UnauthorizedException();
 
       if (!boundUserId) {
