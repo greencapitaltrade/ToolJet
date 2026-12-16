@@ -301,6 +301,31 @@ describe('Configured CE OIDC', () => {
     expect(auth.createNewSsoWorkspaceUser).not.toHaveBeenCalled();
   });
 
+  it('applies the workspace domain policy without case sensitivity', async () => {
+    const { service, workspace, manager, auth } = prepareAccount(undefined, true);
+    Object.assign(workspace, { domain: 'EXAMPLE.TEST' });
+    manager.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'new-user' });
+    manager.query.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ user_id: 'new-user' }]);
+
+    await service.establishSession(
+      null, workspaceId, { issuer, sub: 'new', claims: {} }, 'new@example.test'
+    );
+
+    expect(auth.createNewSsoWorkspaceUser).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a new OIDC user outside the workspace domain', async () => {
+    const { service, workspace, manager, auth } = prepareAccount(undefined, true);
+    Object.assign(workspace, { domain: 'EXAMPLE.TEST' });
+    manager.findOne.mockResolvedValueOnce(null);
+
+    await expect(service.establishSession(
+      null, workspaceId, { issuer, sub: 'new', claims: {} }, 'new@outside.test'
+    )).rejects.toThrow(UnauthorizedException);
+
+    expect(auth.createNewSsoWorkspaceUser).not.toHaveBeenCalled();
+  });
+
   it('does not add a new OIDC user when workspace signup is disabled', async () => {
     const { service, manager, sessions, auth } = prepareAccount();
     manager.findOne.mockResolvedValueOnce(null);
