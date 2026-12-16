@@ -5,13 +5,15 @@ import { ButtonSolid } from '@/_ui/AppButton/AppButton';
 
 export default function ManagedOidcSettings({ registration, onSaved }) {
   const [enabled, setEnabled] = useState(registration.enabled);
+  const [issuer, setIssuer] = useState(registration.issuer);
+  const [clientId, setClientId] = useState(registration.client_id);
   const [saving, setSaving] = useState(false);
-  const unchanged = enabled === registration.enabled && (!registration.using_deployment_default || !enabled);
+  const unchanged = enabled === registration.enabled && issuer === registration.issuer && clientId === registration.client_id;
 
   const save = async (mode) => {
     setSaving(true);
     try {
-      const result = await organizationService.setManagedOidc(registration.workspace_id, mode);
+      const result = await organizationService.setManagedOidc(registration.workspace_id, mode, issuer.trim(), clientId.trim());
       onSaved(result);
       toast.success('OpenID Connect settings saved');
     } catch {
@@ -27,11 +29,11 @@ export default function ManagedOidcSettings({ registration, onSaved }) {
       <dl className="tw-mb-4 tw-grid tw-gap-2 tw-break-all">
         <div>
           <dt>Issuer</dt>
-          <dd className="tw-mb-0">{registration.issuer}</dd>
+          <dd className="tw-mb-0"><input aria-label="OIDC issuer" value={issuer} onChange={(event) => setIssuer(event.target.value)} disabled={saving || !registration.can_edit} /></dd>
         </div>
         <div>
           <dt>Client ID</dt>
-          <dd className="tw-mb-0">{registration.client_id}</dd>
+          <dd className="tw-mb-0"><input aria-label="OIDC client ID" value={clientId} onChange={(event) => setClientId(event.target.value)} disabled={saving || !registration.can_edit} /></dd>
         </div>
         <div>
           <dt>Callback URL</dt>

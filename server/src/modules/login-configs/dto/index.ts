@@ -84,4 +84,14 @@ export class UpdateConfiguredOidcDto {
   @IsDefined()
   @IsEnum(WorkspaceOidcMode)
   mode: WorkspaceOidcMode;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  issuer?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  clientId?: string;
 }

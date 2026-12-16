@@ -11,6 +11,7 @@ import { HomePage } from '@/HomePage';
 import './lazyPageStyles';
 import { Authorize } from '@/Oauth2';
 import { Authorize as Oauth } from '@/Oauth';
+import { ThorOidcReturn } from '@/Oauth/ThorOidcReturn';
 // Viewer import removed - now handled by ViewerApp.jsx
 // import { Viewer } from '@/AppBuilder/Viewer/Viewer.jsx';
 
@@ -306,6 +307,7 @@ class AppComponent extends React.Component {
               <Routes>
                 {onboarding({ ...this.props, darkMode })}
                 {auth({ ...this.props, darkMode })}
+                <Route path="/sso/thor" exact element={<ThorOidcReturn />} />
                 <Route path="/sso/:origin/:configId" exact element={<Oauth {...this.props} />} />
                 <Route path="/sso/:origin" exact element={<Oauth {...this.props} />} />
                 <Route

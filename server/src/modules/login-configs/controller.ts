@@ -41,7 +41,7 @@ export class LoginConfigsController implements ILoginConfigsController {
   @UseGuards(JwtAuthGuard, FeatureAbilityGuard)
   @Patch('/organization/managed-oidc')
   async updateManagedOidc(@Body() body: UpdateConfiguredOidcDto, @User() user: UserEntity) {
-    return decamelizeKeys(await setWorkspaceOidc(user.organizationId, body.mode));
+    return decamelizeKeys(await setWorkspaceOidc(user.organizationId, body.mode, body.issuer, body.clientId));
   }
 
   //update organization-sso configs

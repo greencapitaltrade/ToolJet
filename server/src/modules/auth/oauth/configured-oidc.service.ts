@@ -36,13 +36,12 @@ export class ConfiguredOidcService {
     const client = await this.getClient(settings);
     const state = randomUUID();
     const nonce = generators.nonce();
-    const codeVerifier = generators.codeVerifier();
     const connector = settings.revision
       ? { workspaceId: settings.workspaceId, revision: settings.revision }
       : undefined;
     const flow = await this.challenges.createSSOResponse(
       state,
-      JSON.stringify({ nonce, codeVerifier, returnTo: await workspaceOidcReturnPath(returnTo, settings), connector }),
+      JSON.stringify({ nonce, returnTo: await workspaceOidcReturnPath(returnTo, settings), connector }),
       connector ? WORKSPACE_OIDC_FLOW : CONFIGURED_OIDC_FLOW
     );
 
@@ -52,11 +51,9 @@ export class ConfiguredOidcService {
     });
     return client.authorizationUrl({
       scope: 'openid profile email',
-      response_type: 'code',
+      response_type: 'id_token',
       state,
       nonce,
-      code_challenge: generators.codeChallenge(codeVerifier),
-      code_challenge_method: 'S256',
     });
   }
 
@@ -68,21 +65,17 @@ export class ConfiguredOidcService {
     if (!isUuid(flowId)) throw new UnauthorizedException();
 
     try {
-      const { state, code } = request.query;
-      if (typeof state !== 'string' || !isUuid(state) || typeof code !== 'string') throw new UnauthorizedException();
+      const { state, id_token: idToken } = request.body || {};
+      if (typeof state !== 'string' || !isUuid(state) || typeof idToken !== 'string') throw new UnauthorizedException();
       const flow = await this.challenges.consumeConfiguredOidc(flowId, state);
       if (!flow) throw new UnauthorizedException();
       const settings = await resolveWorkspaceOidc(flow.connector?.workspaceId);
       if (!settings || settings.revision !== flow.connector?.revision) throw new UnauthorizedException();
       const client = await this.getClient(settings);
-      const params = client.callbackParams(request);
-      if (params.state !== state || params.code !== code) throw new UnauthorizedException();
-
-      const token = await client.callback(settings.redirectUri, params, {
-        state: params.state,
+      const token = await client.callback(settings.redirectUri, { id_token: idToken, state }, {
+        state,
         nonce: flow.nonce,
-        code_verifier: flow.codeVerifier,
-        response_type: 'code',
+        response_type: 'id_token',
       });
       const claims = token.claims();
       if (claims.iss !== settings.issuer || typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 255) {
@@ -98,7 +91,7 @@ export class ConfiguredOidcService {
       await this.establishSession(response, settings.workspaceId, { issuer: claims.iss, sub: claims.sub, claims }, email);
       return returnTo;
     } catch {
-      // Provider callback errors may include the code or token response.
+      // Provider errors may contain token details.
       throw new UnauthorizedException('OIDC sign-in could not be completed');
     }
   }
@@ -152,11 +145,10 @@ export class ConfiguredOidcService {
     }
     return new provider.Client({
       client_id: settings.clientId,
-      client_secret: settings.clientSecret,
-      token_endpoint_auth_method: 'client_secret_basic',
+      token_endpoint_auth_method: 'none',
       id_token_signed_response_alg: 'RS256',
       redirect_uris: [settings.redirectUri],
-      response_types: ['code'],
+      response_types: ['id_token'],
     });
   }
 
