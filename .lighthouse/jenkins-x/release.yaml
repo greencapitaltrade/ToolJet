@@ -115,6 +115,7 @@ spec:
                 requests:
                   cpu: 200m
                   memory: 4Gi
+                  ephemeral-storage: 1Gi
                 limits:
                   memory: 8Gi
       - name: build
