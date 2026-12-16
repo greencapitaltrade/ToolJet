@@ -7,6 +7,8 @@ import { validate as isUuid } from 'uuid';
 import { User } from '@entities/user.entity';
 import { dbTransactionWrap } from '@helpers/database.helper';
 import { SessionUtilService } from '@modules/session/util.service';
+import { AuthUtilService } from '@modules/auth/util.service';
+import { SSOType } from '@entities/sso_config.entity';
 import { USER_STATUS, WORKSPACE_USER_STATUS } from '@modules/users/constants/lifecycle';
 import {
   CONFIGURED_OIDC_FLOW,
@@ -27,7 +29,8 @@ const FLOW_COOKIE = 'tj_oidc_flow';
 export class ConfiguredOidcService {
   constructor(
     private readonly challenges: SSOResponseRepository,
-    private readonly sessions: SessionUtilService
+    private readonly sessions: SessionUtilService,
+    private readonly auth: AuthUtilService
   ) {}
 
   async start(response: Response, returnTo: unknown, workspaceId?: string): Promise<string> {
@@ -106,13 +109,27 @@ export class ConfiguredOidcService {
       const boundUserId = bindings[0]?.user_id;
       if (!boundUserId && !email) throw new UnauthorizedException();
 
-      const user = await manager.findOne(User, {
+      let user = await manager.findOne(User, {
         where: {
           ...(boundUserId ? { id: boundUserId } : { email }),
           status: USER_STATUS.ACTIVE,
           organizationUsers: { organizationId: workspaceId, status: WORKSPACE_USER_STATUS.ACTIVE },
         },
       });
+      if (!user && !boundUserId && email && workspace.enableSignUp) {
+        const firstName = typeof identity.claims.given_name === 'string' && identity.claims.given_name.trim()
+          ? identity.claims.given_name.trim()
+          : email.split('@')[0];
+        const lastName = typeof identity.claims.family_name === 'string' ? identity.claims.family_name.trim() : '';
+        await this.auth.findOrCreateUser({ firstName, lastName, email, sso: SSOType.OPENID }, workspace, manager);
+        user = await manager.findOne(User, {
+          where: {
+            email,
+            status: USER_STATUS.ACTIVE,
+            organizationUsers: { organizationId: workspaceId, status: WORKSPACE_USER_STATUS.ACTIVE },
+          },
+        });
+      }
       if (!user) throw new UnauthorizedException();
 
       if (!boundUserId) {

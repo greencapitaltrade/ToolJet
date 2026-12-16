@@ -87,6 +87,7 @@ describe('Configured CE OIDC', () => {
     } as unknown as Issuer);
     const service = new ConfiguredOidcService(
       challenges as unknown as ConstructorParameters<typeof ConfiguredOidcService>[0],
+      null,
       null
     );
     const establishSession = jest.spyOn(service, 'establishSession').mockResolvedValue(undefined);
@@ -227,8 +228,8 @@ describe('Configured CE OIDC', () => {
     expect(statement.execute).toHaveBeenCalledTimes(1);
   });
 
-  const prepareAccount = (mappedUserId?: string) => {
-    const workspace = { id: workspaceId };
+  const prepareAccount = (mappedUserId?: string, enableSignUp = false) => {
+    const workspace = { id: workspaceId, enableSignUp };
     const user = { id: 'tooljet-user' };
     const manager = {
       query: jest.fn().mockResolvedValueOnce(mappedUserId ? [{ user_id: mappedUserId }] : []),
@@ -239,9 +240,37 @@ describe('Configured CE OIDC', () => {
       findOrganization: jest.fn().mockResolvedValue(workspace),
       generateLoginResultPayload: jest.fn(),
     };
-    const service = new ConfiguredOidcService(null, sessions as never);
-    return { workspace, user, manager, sessions, service };
+    const auth = { findOrCreateUser: jest.fn().mockResolvedValue(user) };
+    const service = new ConfiguredOidcService(null, sessions as never, auth as never);
+    return { workspace, user, manager, sessions, auth, service };
   };
+
+  it('adds a verified new OIDC user only when workspace signup is enabled', async () => {
+    const { service, user, manager, sessions, auth } = prepareAccount(undefined, true);
+    manager.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(user);
+    manager.query.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ user_id: user.id }]);
+    const identity = { issuer, sub: 'new-subject', claims: { iss: issuer, sub: 'new-subject', given_name: 'New' } };
+
+    await service.establishSession(null, workspaceId, identity, 'new@example.test');
+
+    expect(auth.findOrCreateUser).toHaveBeenCalledWith(
+      expect.objectContaining({ email: 'new@example.test', firstName: 'New' }),
+      expect.objectContaining({ id: workspaceId }),
+      manager
+    );
+    expect(sessions.generateLoginResultPayload).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not add a new OIDC user when workspace signup is disabled', async () => {
+    const { service, manager, sessions, auth } = prepareAccount();
+    manager.findOne.mockResolvedValueOnce(null);
+
+    await expect(service.establishSession(null, workspaceId, { issuer, sub: 'new', claims: {} }, 'new@example.test'))
+      .rejects.toThrow(UnauthorizedException);
+
+    expect(auth.findOrCreateUser).not.toHaveBeenCalled();
+    expect(sessions.generateLoginResultPayload).not.toHaveBeenCalled();
+  });
 
   it('uses an existing issuer/subject binding even if the provider email changes', async () => {
     const { service, workspace, user, manager, sessions } = prepareAccount('tooljet-user');

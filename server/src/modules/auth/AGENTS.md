@@ -53,6 +53,7 @@ recorded in `User.source` (`SOURCE` enum, `@modules/users/constants/lifecycle.ts
 - OIDC PKCE: code verifier rides the `oidc_code_verifier` cookie; token-exchange `redirect_uri` host must match the authorization request (custom-domain aware).
 - Configured CE OIDC stores a one-time state and nonce in `sso_responses` and an issuer/subject stamp on the native session. See `server/docs/configured-oidc.md`.
 - Workspace Login admins set the issuer and public client ID for their workspace. The original workspace keeps its default registration. Additional workspace callbacks carry an activation revision from the one-time challenge.
+- Configured OIDC accepts a new, email-verified subject through the shared workspace SSO signup path only when that workspace has `enableSignUp` enabled. New members receive the standard end-user role; archived members remain blocked.
 - Registering with `isMainImport=false` yields providers but no controllers — prevents duplicate route mounting when other modules import AuthModule.
 
 ## Related modules
