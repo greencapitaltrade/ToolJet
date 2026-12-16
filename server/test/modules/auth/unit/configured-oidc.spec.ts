@@ -266,7 +266,7 @@ describe('Configured CE OIDC', () => {
   it('adds a verified new OIDC user only when workspace signup is enabled', async () => {
     const { service, user, manager, sessions, auth } = prepareAccount(undefined, true);
     manager.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(user);
-    manager.query.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ user_id: user.id }]);
+    manager.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ user_id: user.id }]);
     const identity = { issuer, sub: 'new-subject', claims: { iss: issuer, sub: 'new-subject', given_name: 'New' } };
 
     await service.establishSession(null, workspaceId, identity, 'new@example.test');
@@ -305,7 +305,7 @@ describe('Configured CE OIDC', () => {
     const { service, workspace, manager, auth } = prepareAccount(undefined, true);
     Object.assign(workspace, { domain: 'EXAMPLE.TEST' });
     manager.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'new-user' });
-    manager.query.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ user_id: 'new-user' }]);
+    manager.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ user_id: 'new-user' }]);
 
     await service.establishSession(
       null, workspaceId, { issuer, sub: 'new', claims: {} }, 'new@example.test'
