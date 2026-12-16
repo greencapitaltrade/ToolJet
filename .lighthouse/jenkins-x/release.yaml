@@ -21,6 +21,9 @@ spec:
   taskRunSpecs:
   - pipelineTaskName: build-oci
     taskServiceAccountName: public-pr-builder
+    metadata:
+      labels:
+        sidecar.istio.io/inject: "true"
     taskPodTemplate:
       automountServiceAccountToken: false
       securityContext:
@@ -129,6 +132,11 @@ spec:
                   configMapKeyRef:
                     name: staging-container-publish
                     key: artifact-keeper-npm-registry
+              - name: DEBIAN_APT_SOURCES
+                valueFrom:
+                  configMapKeyRef:
+                    name: artifact-keeper-apt
+                    key: bookworm.list
               - name: BUILDKITD_FLAGS
                 value: --oci-worker-no-process-sandbox --root=/scratch/buildkit-state
             securityContext:
@@ -143,9 +151,11 @@ spec:
               #!/bin/sh
               set -eu
               test "$NPM_CONFIG_REGISTRY" = 'http://artifact-keeper.artifact-keeper.svc.cluster.local:8080/npm/tooljet-npm-public/'
+              test -n "$DEBIAN_APT_SOURCES"
               buildctl-daemonless.sh build --progress=plain --frontend=dockerfile.v0 \
                 --local context=/scratch/source --local dockerfile=/scratch/source \
                 --opt filename=docker/ce-production.Dockerfile --opt platform=linux/amd64 --opt "build-arg:NPM_CONFIG_REGISTRY=$NPM_CONFIG_REGISTRY" \
+                --opt build-arg:DEBIAN_APT_SOURCES \
                 --metadata-file=/scratch/tooljet-build-metadata.json \
                 --output type=oci,tar=false,dest=/oci/image
               test -s /oci/image/index.json

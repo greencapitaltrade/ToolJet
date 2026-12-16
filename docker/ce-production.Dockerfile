@@ -52,10 +52,14 @@ RUN npm --prefix cli ci --include=dev && npm --prefix cli run build && node pack
 
 FROM debian:12
 
-RUN apt-get update -yq \
-    && apt-get install curl gnupg zip -yq \
-    && apt-get install -yq build-essential \
-    && apt-get clean -y
+ARG DEBIAN_APT_SOURCES
+COPY ./docker/tooljet-apt.sh /usr/local/bin/tooljet-apt
+
+RUN chmod 0755 /usr/local/bin/tooljet-apt \
+    && tooljet-apt update -yq \
+    && tooljet-apt install curl gnupg zip -yq \
+    && tooljet-apt install -yq build-essential \
+    && tooljet-apt clean -y
 
 
 RUN curl -O https://nodejs.org/dist/v22.23.4/node-v22.23.4-linux-x64.tar.xz \
@@ -73,14 +77,14 @@ RUN node -e "if (process.versions.tz < '2026e') throw new Error('stale tz data: 
 
 ENV NODE_ENV=production
 ENV NODE_OPTIONS="--max-old-space-size=4096"
-RUN apt-get update && \
-    apt-get install -y postgresql-client freetds-dev libaio1 libxml2 wget supervisor tini && \
-    apt-get -o Dpkg::Options::="--force-confold" upgrade -q -y --force-yes && \
-    apt-get -y autoremove && \
-    apt-get -y autoclean
+RUN tooljet-apt update && \
+    tooljet-apt install -y postgresql-client freetds-dev libaio1 libxml2 wget supervisor tini && \
+    tooljet-apt -o Dpkg::Options::="--force-confold" upgrade -q -y && \
+    tooljet-apt -y autoremove && \
+    tooljet-apt -y autoclean
 
 # Install Redis 7 from Debian bookworm
-RUN apt-get update && apt-get install -y redis-server
+RUN tooljet-apt update && tooljet-apt install -y redis-server
 
 # Install Instantclient Basic Light Oracle and Dependencies
 WORKDIR /opt/oracle
