@@ -3,26 +3,189 @@ kind: PipelineRun
 metadata:
   creationTimestamp: null
   name: release
+  annotations:
+    tekton.dev/auto-cleanup-pvc: "true"
 spec:
   workspaces:
   - name: output
+    emptyDir:
+      sizeLimit: 2Gi
+  - name: release-oci
     volumeClaimTemplate:
       spec:
         storageClassName: managed-csi
         accessModes: [ReadWriteOnce]
         resources:
           requests:
-            storage: 10Gi
+            storage: 12Gi
   taskRunSpecs:
+  - pipelineTaskName: build-oci
+    taskServiceAccountName: public-pr-builder
+    taskPodTemplate:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 1000
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      tolerations:
+      - key: pool
+        operator: Equal
+        value: spot
+        effect: NoSchedule
   - pipelineTaskName: from-build-pack
+    taskServiceAccountName: tekton-bot
     metadata:
       labels:
         sidecar.istio.io/inject: "true"
   pipelineSpec:
+    workspaces:
+    - name: release-oci
     tasks:
-    - name: from-build-pack
-      resources: {}
+    - name: build-oci
+      workspaces:
+      - name: release-oci
+        workspace: release-oci
       taskSpec:
+        workspaces:
+        - name: release-oci
+          mountPath: /oci
+        results:
+        - name: source-sha
+        - name: manifest-digest
+        volumes:
+        - name: build-scratch
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                storageClassName: managed-csi
+                accessModes:
+                  - ReadWriteOnce
+                resources:
+                  requests:
+                    storage: 40Gi
+        steps:
+          - name: git-clone-release-source
+            image: ghcr.io/tektoncd/github.com/tektoncd/pipeline/cmd/git-init:v0.27.0@sha256:8bfb6edbd8ce4608af957a3a38444512c14713bc9fc0d60308f228c61be4c83f
+            volumeMounts:
+              - name: build-scratch
+                mountPath: /scratch
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+            script: |
+              #!/bin/sh
+              set -eu
+
+              SOURCE_URL=https://github.com/greencapitaltrade/ToolJet.git
+              SOURCE_DIR=/scratch/source
+              PULL_BASE_REF="${PULL_BASE_REF:-}"
+              PULL_BASE_SHA="${PULL_BASE_SHA:-}"
+
+              if [ "$PULL_BASE_REF" != "main" ]; then
+                printf '%s\n' 'PULL_BASE_REF must be main' >&2
+                exit 1
+              fi
+
+              case "$PULL_BASE_SHA" in
+                ''|*[!0123456789abcdef]*)
+                  printf '%s\n' 'PULL_BASE_SHA must be 40 lower-case hexadecimal characters' >&2
+                  exit 1
+                  ;;
+              esac
+
+              if [ "${#PULL_BASE_SHA}" -ne 40 ]; then
+                printf '%s\n' 'PULL_BASE_SHA must be 40 lower-case hexadecimal characters' >&2
+                exit 1
+              fi
+
+              if [ -e "$SOURCE_DIR" ]; then
+                printf 'Refusing to use existing path: %s\n' "$SOURCE_DIR" >&2
+                exit 1
+              fi
+
+              git init "$SOURCE_DIR"
+              cd "$SOURCE_DIR"
+              git remote add origin "$SOURCE_URL"
+              git config remote.origin.promisor true
+              git config remote.origin.partialclonefilter blob:none
+              export GIT_TERMINAL_PROMPT=0
+              git fetch --no-tags --filter=blob:none origin refs/heads/main:refs/remotes/origin/main
+              if ! git merge-base --is-ancestor "$PULL_BASE_SHA" refs/remotes/origin/main; then
+                echo 'Release commit is outside protected main history' >&2
+                exit 1
+              fi
+
+              git checkout --detach "$PULL_BASE_SHA"
+          - name: build-container-build
+            image: docker.io/moby/buildkit:v0.35.1-rootless@sha256:6f24907d444607e49a0049e4a117c76b6daf928e528248c5e43fa2db74bc8624
+            workingDir: /scratch/source
+            volumeMounts:
+              - name: build-scratch
+                mountPath: /scratch
+            env:
+              - name: NPM_CONFIG_REGISTRY
+                valueFrom:
+                  configMapKeyRef:
+                    name: staging-container-publish
+                    key: artifact-keeper-npm-registry
+              - name: BUILDKITD_FLAGS
+                value: --oci-worker-no-process-sandbox --root=/scratch/buildkit-state
+            securityContext:
+              runAsUser: 1000
+              runAsGroup: 1000
+              runAsNonRoot: true
+              seccompProfile:
+                type: Unconfined
+              appArmorProfile:
+                type: Unconfined
+            script: |
+              #!/bin/sh
+              set -eu
+              test "$NPM_CONFIG_REGISTRY" = 'http://artifact-keeper.artifact-keeper.svc.cluster.local:8080/npm/tooljet-npm-public/'
+              buildctl-daemonless.sh build --progress=plain --frontend=dockerfile.v0 \
+                --local context=/scratch/source --local dockerfile=/scratch/source \
+                --opt filename=docker/ce-production.Dockerfile --opt platform=linux/amd64 --opt "build-arg:NPM_CONFIG_REGISTRY=$NPM_CONFIG_REGISTRY" \
+                --metadata-file=/scratch/tooljet-build-metadata.json \
+                --output type=oci,tar=false,dest=/oci/image
+              test -s /oci/image/index.json
+              digest=$(sed -nE 's/^[[:space:]]*"containerimage.digest":[[:space:]]*"(sha256:[0-9a-f]{64})",?[[:space:]]*$/\1/p' /scratch/tooljet-build-metadata.json)
+              printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
+              test "${#digest}" -eq 71
+              printf '%s' "$PULL_BASE_SHA" > "$(results.source-sha.path)"
+              printf '%s' "$digest" > "$(results.manifest-digest.path)"
+            resources:
+              requests:
+                cpu: "1"
+                memory: 7Gi
+                ephemeral-storage: 256Mi
+              limits:
+                memory: 8Gi
+                ephemeral-storage: 2Gi
+    - name: from-build-pack
+      runAfter: [build-oci]
+      resources: {}
+      params:
+      - name: expected-source-sha
+        value: $(tasks.build-oci.results.source-sha)
+      - name: expected-manifest-digest
+        value: $(tasks.build-oci.results.manifest-digest)
+      workspaces:
+      - name: release-oci
+        workspace: release-oci
+      taskSpec:
+        params:
+        - name: expected-source-sha
+          type: string
+        - name: expected-manifest-digest
+          type: string
+        workspaces:
+        - name: release-oci
+          mountPath: /oci
+          readOnly: true
+        volumes:
+        - name: ecr-helper
+          emptyDir: {}
         metadata: {}
         stepTemplate:
           image: uses:jenkins-x/jx3-pipeline-catalog/tasks/docker/release.yaml@versionStream
@@ -43,38 +206,90 @@ spec:
             requests:
               cpu: 200m
               memory: 512Mi
+              ephemeral-storage: 1Gi
         - name: check-registry
           resources: {}
-        - name: build-container-build
-          env:
-          - name: NPM_CONFIG_REGISTRY
-            valueFrom:
-              configMapKeyRef:
-                name: staging-container-publish
-                key: artifact-keeper-npm-registry
+        - name: prepare-ecr-helper
+          image: gcr.io/kaniko-project/executor:v1.9.1-debug@sha256:ac169723b2076f9d5804f4bc05c98397e286da6fdcdd5a09fdc179f06ccb3be1
+          volumeMounts:
+          - name: ecr-helper
+            mountPath: /ecr-helper
           script: |
             #!/busybox/sh
             set -eu
-            source .jx/variables.sh
-            cp /tekton/creds/.docker/config.json /kaniko/.docker/config.json
-            if [ "$NPM_CONFIG_REGISTRY" != 'http://artifact-keeper.artifact-keeper.svc.cluster.local:8080/npm/tooljet-npm-public/' ]; then
-              echo 'Expected the internal ToolJet Artifact Keeper npm URL' >&2
+            cp /kaniko/docker-credential-ecr-login /ecr-helper/docker-credential-ecr-login
+            chmod 0755 /ecr-helper/docker-credential-ecr-login
+        - name: build-container-build
+          image: quay.io/skopeo/stable@sha256:06dd47ee861e143268f0b811cdf1f9d6509b097945de447dbcdfb668ca15364c
+          volumeMounts:
+          - name: ecr-helper
+            mountPath: /ecr-helper
+            readOnly: true
+          env:
+          - name: EXPECTED_SOURCE_SHA
+            value: $(params.expected-source-sha)
+          - name: EXPECTED_MANIFEST_DIGEST
+            value: $(params.expected-manifest-digest)
+          - name: AWS_ECR_DISABLE_CACHE
+            value: "true"
+          - name: AWS_EC2_METADATA_DISABLED
+            value: "true"
+          script: |
+            #!/bin/sh
+            set -eu
+            . .jx/variables.sh
+            test "$EXPECTED_SOURCE_SHA" = "$PULL_BASE_SHA"
+            printf '%s\n' "$EXPECTED_MANIFEST_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'
+            account=$(printf '%s' "${AWS_ROLE_ARN:?missing publisher role}" | cut -d: -f5)
+            printf '%s\n' "$account" | grep -Eq '^[0-9]{12}$'
+            registry="$account.dkr.ecr.ap-south-1.amazonaws.com"
+            test "$PUSH_CONTAINER_REGISTRY" = "$registry"
+            test "$DOCKER_REGISTRY_ORG" = greencapitaltrade
+            test "$(printf '%s' "$APP_NAME" | tr '[:upper:]' '[:lower:]')" = tooljet
+            printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$'
+            test -s /oci/image/index.json
+            umask 077
+            temporary=$(mktemp -d)
+            trap 'rm -rf "$temporary"' EXIT
+            authfile="$temporary/auth.json"
+            printf '{"credHelpers":{"%s":"ecr-login"}}\n' "$registry" > "$authfile"
+            export PATH="/ecr-helper:$PATH"
+
+            source_image=oci:/oci/image
+            target_image="docker://$registry/greencapitaltrade/tooljet:$VERSION"
+            local_manifest="$temporary/local.json"
+            remote_manifest="$temporary/remote.json"
+            lookup_error="$temporary/lookup.err"
+            skopeo inspect --raw "$source_image" > "$local_manifest"
+            test -s "$local_manifest"
+            actual_digest="sha256:$(sha256sum "$local_manifest" | cut -d' ' -f1)"
+            test "$actual_digest" = "$EXPECTED_MANIFEST_DIGEST"
+
+            if skopeo inspect --authfile "$authfile" --raw "$target_image" > "$remote_manifest" 2> "$lookup_error"; then
+              if cmp -s "$local_manifest" "$remote_manifest"; then
+                printf 'Existing target tag matches OCI manifest %s\n' "$actual_digest"
+                exit 0
+              fi
+              echo 'Existing target tag has a different manifest' >&2
               exit 1
             fi
-            app_name=$(printf '%s' "$APP_NAME" | tr '[:upper:]' '[:lower:]')
-            /kaniko/executor $KANIKO_FLAGS \
-              --build-arg="NPM_CONFIG_REGISTRY=$NPM_CONFIG_REGISTRY" \
-              --single-snapshot \
-              --context=/workspace/source \
-              --dockerfile=/workspace/source/docker/ce-production.Dockerfile \
-              --destination="$PUSH_CONTAINER_REGISTRY/$DOCKER_REGISTRY_ORG/$app_name:$VERSION"
+            if ! grep -iq 'manifest unknown' "$lookup_error"; then
+              echo 'Could not establish that the target tag is absent' >&2
+              exit 1
+            fi
+
+            skopeo copy --all --dest-authfile "$authfile" --preserve-digests \
+              "$source_image" "$target_image"
+            skopeo inspect --authfile "$authfile" --raw "$target_image" > "$remote_manifest"
+            cmp -s "$local_manifest" "$remote_manifest"
+            printf 'Published verified OCI manifest %s\n' "$actual_digest"
           resources:
             requests:
-              cpu: 500m
-              memory: 4Gi
-              ephemeral-storage: 16Gi
+              cpu: 100m
+              memory: 256Mi
+              ephemeral-storage: 256Mi
             limits:
-              memory: 8Gi
+              memory: 2Gi
         - name: promote-changelog
           resources: {}
   podTemplate:
@@ -89,6 +304,6 @@ spec:
       operator: Equal
       value: stateful
       effect: NoSchedule
-  serviceAccountName: tekton-bot
+  serviceAccountName: public-pr-builder
   timeout: 12h0m0s
 status: {}
