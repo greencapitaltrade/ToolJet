@@ -117,7 +117,7 @@ export class ConfiguredOidcService {
 
       let user = await manager.findOne(User, {
         where: {
-          ...(boundUserId ? { id: boundUserId } : { email }),
+          ...(boundUserId ? { id: boundUserId } : { email: Raw((column) => `LOWER(${column}) = :email`, { email }) }),
           status: USER_STATUS.ACTIVE,
           organizationUsers: { organizationId: workspaceId, status: WORKSPACE_USER_STATUS.ACTIVE },
         },

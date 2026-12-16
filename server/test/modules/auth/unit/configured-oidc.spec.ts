@@ -141,6 +141,22 @@ describe('Configured CE OIDC', () => {
     expect(client.callback).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps subject-bound sign-in possible when the provider sends an unusable email', async () => {
+    const { service, client, request, response, establishSession } = prepareService();
+    client.callback.mockResolvedValueOnce({
+      claims: () => ({ iss: issuer, sub: '123', email: 'invalid', email_verified: true }),
+    });
+
+    await service.complete(request as never, response as never);
+
+    expect(establishSession).toHaveBeenCalledWith(
+      response,
+      workspaceId,
+      expect.objectContaining({ sub: '123' }),
+      undefined
+    );
+  });
+
   it('accepts a token without an optional organization ID', async () => {
     const { service, client, request, response, establishSession } = prepareService();
     client.callback.mockResolvedValue({ claims: () => ({ iss: issuer, sub: '123' }) });
