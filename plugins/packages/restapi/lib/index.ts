@@ -330,7 +330,7 @@ export default class RestapiQueryService implements QueryService {
       result = {
         requestObject: requestObject,
         responseObject: responseObject,
-        responseHeaders: redactHeaders(error.response.headers),
+        responseHeaders: responseObject.headers,
       };
     }
 
