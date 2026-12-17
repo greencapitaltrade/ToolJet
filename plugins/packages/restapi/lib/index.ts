@@ -5,7 +5,6 @@ import {
   QueryError,
   QueryResult,
   QueryService,
-  cleanSensitiveData,
   redactHeaders,
   User,
   App,
@@ -308,7 +307,7 @@ export default class RestapiQueryService implements QueryService {
     let metadata = {};
     if (error instanceof HTTPError) {
       const requestUrl = error?.request?.options?.url?.origin + error?.request?.options?.url?.pathname;
-      const requestHeaders = cleanSensitiveData(error?.request?.options?.headers, ['authorization']);
+      const requestHeaders = redactHeaders(error?.request?.options?.headers);
       const requestObject = {
         requestUrl: requestUrl,
         requestHeaders: requestHeaders,
@@ -331,7 +330,7 @@ export default class RestapiQueryService implements QueryService {
       result = {
         requestObject: requestObject,
         responseObject: responseObject,
-        responseHeaders: error.response.headers,
+        responseHeaders: responseObject.headers,
       };
     }
 
