@@ -240,7 +240,7 @@ describe('Configured CE OIDC', () => {
       id: flowId,
       configId: state,
       sso: expect.objectContaining({ type: 'in', value: ['configured_oidc', 'configured_oidc_workspace'] }),
-      createdAt: expect.objectContaining({ type: 'moreThan', value: new Date(now - 5 * 60 * 1000) }),
+      createdAt: expect.objectContaining({ type: 'moreThan', value: new Date(now - 15 * 60 * 1000) }),
     });
     expect(statement.returning).toHaveBeenCalledWith(['response', 'sso']);
     expect(statement.execute).toHaveBeenCalledTimes(1);
