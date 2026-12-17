@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { EntityManager, In, Not } from 'typeorm';
 import { User } from 'src/entities/user.entity';
 import { DataSource } from 'src/entities/data_source.entity';
@@ -30,6 +30,7 @@ import { DataQueryExecutionOptions } from './interfaces/IUtilService';
 import { GitSyncConfigsUtilService } from '@modules/git-sync-configs/util.service';
 import { assertGitSyncEditAllowedForOrg } from '@modules/git-sync-configs/guards/git-sync-edit-guard';
 import { AppVersion } from '@entities/app_version.entity';
+import { PublicAppThorQueryService } from './public-app-thor-query';
 
 /** Maps a run request's cache instruction to execution options. Ignored by editions without a cache. */
 export function runExecutionOptions(dto: RunDataQueryDto): DataQueryExecutionOptions | undefined {
@@ -38,6 +39,10 @@ export function runExecutionOptions(dto: RunDataQueryDto): DataQueryExecutionOpt
 
 @Injectable()
 export class DataQueriesService implements IDataQueriesService {
+  // Property injection keeps the service constructor inherited by EE/Cloud stable.
+  @Inject(PublicAppThorQueryService)
+  private readonly publicAppThorQueries: PublicAppThorQueryService;
+
   constructor(
     protected readonly dataQueryRepository: DataQueryRepository,
     protected readonly dataQueryUtilService: DataQueriesUtilService,
@@ -335,6 +340,8 @@ export class DataQueriesService implements IDataQueriesService {
       appVersion: true,
     });
 
+    if (dataQuery && this.publicAppThorQueries?.queryConfig(app, dataQuery)) throw new ForbiddenException();
+
     // Persisting options on run is an EDITOR authoring convenience.
     // This endpoint is also hit by app preview, and there the user is consuming, not editing,
     // so the loaded options must NOT be written back. An app-pinned session (an app token, or an AI connection made
@@ -416,6 +423,7 @@ export class DataQueriesService implements IDataQueriesService {
       dataSource: true,
       appVersion: true,
     });
+    if (!dataQuery) throw new NotFoundException();
 
     return this.runAndGetResult(
       user,
@@ -425,7 +433,8 @@ export class DataQueriesService implements IDataQueriesService {
       undefined,
       'view',
       app,
-      runExecutionOptions(updateDataQueryDto)
+      runExecutionOptions(updateDataQueryDto),
+      true
     );
   }
 
@@ -441,8 +450,17 @@ export class DataQueriesService implements IDataQueriesService {
     environmentId?: string,
     mode?: string,
     app?: App,
-    opts?: DataQueryExecutionOptions
+    opts?: DataQueryExecutionOptions,
+    savedViewer = false
   ): Promise<object> {
+    const publicThor = this.publicAppThorQueries?.queryConfig(app, dataQuery);
+    if (publicThor) {
+      // Only the saved viewer entry point has passed the public-app query guards. Protected
+      // REST requests must never reach the shared cache or resolve data-source credentials.
+      if (!savedViewer || !response?.req) throw new ForbiddenException();
+      return this.publicAppThorQueries.run(publicThor, dataQuery, resolvedOptions, response.req, response);
+    }
+
     let result = {};
 
     try {

@@ -100,7 +100,7 @@ describe('AllExceptionsFilter logging', () => {
   });
 
   it.each([
-    ['PUT', '/api/public-app-sessions/example/otp'],
+    ['POST', '/api/data-queries/example/run'],
     ['POST', '/tooljet/api/data-queries/example/run/'],
   ])('keeps the original exception and malformed body out of logs and Sentry for %s %s', (method, route) => {
     const samples = ['5550000123', '654321', 'test-referral-code', 'synthetic.jwt.content'];

@@ -147,10 +147,6 @@ the right plugin, per-Environment credentials, and `{{ }}` templates before invo
 
 ## Public app phone verification
 
-`PUBLIC_APP_THOR_SESSIONS` enables phone verification for selected released front-end apps. See
-[`docs/public-app-thor-sessions.md`](../../../docs/public-app-thor-sessions.md) for the deployment and
-saved-query contract. The interceptor handles the configured viewer queries after the normal app guards.
-It reads the saved release directly and uses a server-held Thor session. It bypasses ordinary connector
-credentials, cookie forwarding, and response caching for those runs.
-OTP rate limits use socket addresses unless a configured ingress peer supplies the final forwarded client
-address. Keep the ingress peer allowlist scoped to workloads that overwrite or append the verified address.
+`PUBLIC_APP_THOR_QUERIES` opts selected published CE REST queries in to Thor verification. The viewer service dispatches
+them before connector, interpolation and cache code. The normal viewer guards still apply. See
+[the saved-query and rollout contract](../../../docs/public-app-thor-queries.md).

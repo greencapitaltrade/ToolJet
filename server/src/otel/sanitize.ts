@@ -39,16 +39,12 @@ export function isConfiguredOidcRequest(url: unknown): boolean {
   return typeof url === 'string' && /\/api\/oauth\/oidc\/(?:start|callback)\/?$/i.test(url.split(/[?#]/, 1)[0]);
 }
 
-export function isPublicAppSessionRequest(url: unknown): boolean {
-  return typeof url === 'string' && /\/api\/public-app-sessions(?:\/|$)/i.test(url.split(/[?#]/, 1)[0]);
-}
-
 export function isSavedQueryRun(url: unknown): boolean {
   return typeof url === 'string' && /\/api\/data-queries\/[^/]+\/run\/?$/i.test(url.split(/[?#]/, 1)[0]);
 }
 
 export function isSensitiveHttpRequest(url: unknown): boolean {
-  return isConfiguredOidcRequest(url) || isPublicAppSessionRequest(url) || isSavedQueryRun(url);
+  return isConfiguredOidcRequest(url) || isSavedQueryRun(url);
 }
 
 export function sanitizeSentryError(event: ErrorEvent): ErrorEvent | null {

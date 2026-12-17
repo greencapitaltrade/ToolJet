@@ -1,6 +1,5 @@
 import { BullModule } from '@nestjs/bullmq';
 import { DynamicModule } from '@nestjs/common';
-import { APP_INTERCEPTOR } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { DataSourcesRepository } from '@modules/data-sources/repository';
@@ -20,9 +19,7 @@ import { DataQueryFolderMappingRepository } from '@modules/data-query-folders/re
 import { AppScopedThrottlerGuard } from './throttler/app-scoped-throttler.guard';
 import { getImportPath, TOOLJET_EDITIONS } from '@modules/app/constants';
 import { getTooljetEdition } from '@helpers/utils.helper';
-import { PublicAppThorSessionController } from './public-app-thor-session.controller';
-import { PublicAppThorQueryInterceptor } from './public-app-thor-query.interceptor';
-import { PublicAppThorSessionService } from './public-app-thor-session';
+import { PublicAppThorQueryService } from './public-app-thor-query';
 
 function parsePositiveInt(raw: unknown, fallback: number): number {
   if (raw === undefined || raw === null || raw === '') return fallback;
@@ -114,12 +111,10 @@ export class DataQueriesModule extends SubModule {
         AppScopedThrottlerGuard,
         GitSyncQueryEditGuard,
         ...cacheProviders,
-        ...(isMainImport
-          ? [PublicAppThorSessionService, { provide: APP_INTERCEPTOR, useClass: PublicAppThorQueryInterceptor }]
-          : []),
+        PublicAppThorQueryService,
       ],
       exports: [DataQueriesUtilService, ...cacheExports],
-      controllers: isMainImport ? [DataQueriesController, PublicAppThorSessionController] : [],
+      controllers: isMainImport ? [DataQueriesController] : [],
     });
   }
 }

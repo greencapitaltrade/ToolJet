@@ -97,7 +97,8 @@ describe('DataQueriesService.runQueryOnBuilder on the released version', () => {
       undefined,
       'view',
       app,
-      undefined
+      undefined,
+      true
     );
     expect(dataQueryRepository.updateOne).not.toHaveBeenCalled();
   });
