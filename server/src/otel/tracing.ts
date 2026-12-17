@@ -2,6 +2,7 @@ import {
   isLlmKeyRequest,
   isConfiguredOidcRequest,
   isSavedQueryRun,
+  isPublicAppSessionRequest,
   sanitizeTraceObject as sanitizeObject,
 } from './sanitize';
 import { CompositePropagator, W3CTraceContextPropagator, W3CBaggagePropagator } from '@opentelemetry/core';
@@ -92,7 +93,8 @@ function createSDK(): NodeSDK {
           return (
             url.includes('/api/health') ||
             url.includes('/api/mcp-oauth/') ||
-            isConfiguredOidcRequest(url)
+            isConfiguredOidcRequest(url) ||
+            isPublicAppSessionRequest(url)
           );
         },
       }),
@@ -101,7 +103,8 @@ function createSDK(): NodeSDK {
           const path = request.route?.path || request.path || '';
           if (
             path.includes('/mcp-oauth/') ||
-            isConfiguredOidcRequest(request.originalUrl || path)
+            isConfiguredOidcRequest(request.originalUrl || path) ||
+            isPublicAppSessionRequest(request.originalUrl || path)
           ) {
             return;
           }

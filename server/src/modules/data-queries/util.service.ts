@@ -25,6 +25,7 @@ import { DataQueryExecutionOptions } from './interfaces/IUtilService';
 import { AbortControllerHandler } from '@helpers/abortqueryhandler.helper';
 import { AppVersion } from '@entities/app_version.entity';
 import { ListTablesDto } from './dto';
+import { PUBLIC_THOR_COOKIE_PREFIX } from './constants';
 import { DataSourceTypes, SAMPLE_SQL_DISABLED_KEY } from '@modules/data-sources/constants';
 
 @Injectable()
@@ -187,9 +188,11 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
             // Extract cookies from the client request
             const cookies = RequestContext?.currentContext?.req?.headers?.cookie || '';
             if (cookies) {
-              const cookieArray = cookies.split('; ');
+              const cookieArray = cookies.split(';').map((cookie) => cookie.trim());
               //Filter out tooljet sensitive tokens
-              const filteredCookies = cookieArray.filter((cookie) => !cookie.startsWith('tj_auth_token='));
+              const filteredCookies = cookieArray.filter(
+                (cookie) => !cookie.startsWith('tj_auth_token=') && !cookie.startsWith(PUBLIC_THOR_COOKIE_PREFIX)
+              );
               const filteredCookiesString = filteredCookies.join('; ');
               if (filteredCookiesString) {
                 const cookieHeader = ['Cookie', filteredCookiesString];
@@ -637,6 +640,8 @@ export class DataQueriesUtilService implements IDataQueriesUtilService {
       setCookieHeaders.forEach((cookie) => {
         const cookieParts = cookie.split(';');
         const cookieNameValue = cookieParts[0].split('=');
+        if (cookieNameValue[0].trim().startsWith(PUBLIC_THOR_COOKIE_PREFIX)) return;
+
         const cookieOptions: CookieOptions = {};
 
         const keyMap: { [key: string]: keyof CookieOptions } = {

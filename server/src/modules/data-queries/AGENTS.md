@@ -144,3 +144,11 @@ the right plugin, per-Environment credentials, and `{{ }}` templates before invo
 - `app-permissions` + `app-history` (EE) — query-level permissions; change history hooks
 - `data-query-folders` (EE) — folder mappings created/removed with queries
 - `tooljet-db`, `plugins` — ToolJet Database operations service; marketplace plugin loading
+
+## Public app phone verification
+
+`PUBLIC_APP_THOR_SESSIONS` enables phone verification for selected released front-end apps. See
+[`docs/public-app-thor-sessions.md`](../../../docs/public-app-thor-sessions.md) for the deployment and
+saved-query contract. The interceptor handles the configured viewer queries after the normal app guards.
+It reads the saved release directly and uses a server-held Thor session. It bypasses ordinary connector
+credentials, cookie forwarding, and response caching for those runs.

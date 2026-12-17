@@ -16,3 +16,5 @@ export const TJ_QUERY_ERROR_TYPE = {
   UNAUTHORIZED: 'tj-401', // app-level Query Access denied
   FORBIDDEN: 'tj-403', // data-source query-run restricted
 } as const;
+
+export const PUBLIC_THOR_COOKIE_PREFIX = '__Host-tj-thor-';
