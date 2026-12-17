@@ -12,6 +12,10 @@ describe('redactHeaders', () => {
   it('redacts other well-known sensitive headers case-insensitively', () => {
     expect(redactHeaders({ 'X-Api-Key': 'k' })).toEqual({ 'X-Api-Key': '[REDACTED]' });
     expect(redactHeaders({ 'Proxy-Authorization': 'p' })).toEqual({ 'Proxy-Authorization': '[REDACTED]' });
+    expect(redactHeaders({ Cookie: 'session=secret', 'Set-Cookie': 'session=secret' })).toEqual({
+      Cookie: '[REDACTED]',
+      'Set-Cookie': '[REDACTED]',
+    });
   });
 
   it('leaves non-blacklisted headers untouched (name-based redaction cannot cover custom headers)', () => {

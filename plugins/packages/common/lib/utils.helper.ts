@@ -256,6 +256,8 @@ const headersToRedact = [
   'server',
   // Additional headers explicitly defined for redaction
   'authorization', // Contains sensitive authentication information
+  'cookie', // Contains session and application credentials
+  'set-cookie', // Contains session credentials in responses
   'x-api-key', // Often used for API authentication
   'proxy-authorization', // Similar to authorization, but for proxy authentication
   'www-authenticate', // Contains authentication scheme information
