@@ -97,6 +97,17 @@ export async function setWorkspaceOidc(workspaceId: string, mode: WorkspaceOidcM
 export async function workspaceOidcReturnPath(value: unknown, registration: ActiveOidcRegistration) {
   const path = oidcReturnPath(value, registration);
   const fallback = `${registration.subpath}/`;
+  const url = new URL(path, registration.origin);
+  const invite = new RegExp(`^${registration.subpath}/organization-invitations/([0-9a-f-]{36})$`, 'i').exec(url.pathname);
+  if (invite) {
+    if (url.searchParams.get('oid')?.toLowerCase() !== registration.workspaceId) return fallback;
+    const [row] = await getDBConnection().query<{ found: boolean }[]>(
+      `SELECT EXISTS (SELECT 1 FROM organization_users WHERE organization_id = $1 AND invitation_token = $2
+        AND status = 'invited' AND (invitation_token_expiry IS NULL OR invitation_token_expiry > now())) AS found`,
+      [registration.workspaceId, invite[1]]
+    );
+    return row?.found ? path : fallback;
+  }
   if (!registration.revision || path === fallback) return path;
 
   const pathname = new URL(path, registration.origin).pathname;

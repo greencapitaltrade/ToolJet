@@ -65,6 +65,19 @@ export function oidcReturnPath(value: unknown, settings: OidcLocation): string {
 
   try {
     const url = new URL(value, settings.origin);
+    const invitation = new RegExp(`^${settings.subpath}/organization-invitations/([0-9a-f-]{36})$`, 'i').exec(url.pathname);
+    const parameters = [...url.searchParams.keys()];
+    const redirectTo = url.searchParams.get('redirectTo');
+    if (
+      url.origin === settings.origin && invitation && isUuid(invitation[1]) &&
+      isUuid(url.searchParams.get('oid') || '') &&
+      parameters.every((key) => key === 'oid' || key === 'redirectTo') &&
+      parameters.length === new Set(parameters).size &&
+      (!redirectTo || (redirectTo.startsWith('/') && !redirectTo.startsWith('//') && !redirectTo.includes('\\'))) &&
+      !url.hash
+    ) {
+      return `${url.pathname}${url.search}`;
+    }
     if (url.origin === settings.origin && url.pathname.startsWith(`${settings.subpath}/applications/`)) {
       return `${url.pathname}${url.search}${url.hash}`;
     }

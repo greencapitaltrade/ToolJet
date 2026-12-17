@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { Raw, type EntityManager } from 'typeorm';
 import { validate as isUuid } from 'uuid';
 import { User } from '@entities/user.entity';
+import { OrganizationUser } from '@entities/organization_user.entity';
 import { dbTransactionWrap } from '@helpers/database.helper';
 import { SessionUtilService } from '@modules/session/util.service';
 import { AuthUtilService } from '@modules/auth/util.service';
@@ -97,7 +98,14 @@ export class ConfiguredOidcService {
       if (!active || active.revision !== settings.revision) {
         throw new UnauthorizedException();
       }
-      await this.establishSession(response, settings.workspaceId, { issuer: claims.iss, sub: claims.sub, claims }, email);
+      const returnUrl = new URL(returnTo, settings.origin);
+      const invitation = new RegExp(`^${settings.subpath}/organization-invitations/([0-9a-f-]{36})$`, 'i')
+        .exec(returnUrl.pathname);
+      await this.establishSession(
+        response, settings.workspaceId, { issuer: claims.iss, sub: claims.sub, claims }, email,
+        invitation && returnUrl.searchParams.get('oid')?.toLowerCase() === settings.workspaceId
+          ? invitation[1] : undefined
+      );
       return returnTo;
     } catch {
       // Provider errors may contain token details.
@@ -105,7 +113,7 @@ export class ConfiguredOidcService {
     }
   }
 
-  async establishSession(response: Response, workspaceId: string, identity: { issuer: string; sub: string; claims: Record<string, unknown> }, email?: string) {
+  async establishSession(response: Response, workspaceId: string, identity: { issuer: string; sub: string; claims: Record<string, unknown> }, email?: string, invitationToken?: string) {
     await dbTransactionWrap(async (manager: EntityManager) => {
       const workspace = await this.sessions.findOrganization(workspaceId, manager);
       const bindings = await manager.query<{ user_id: string }[]>(
@@ -122,6 +130,25 @@ export class ConfiguredOidcService {
           organizationUsers: { organizationId: workspaceId, status: WORKSPACE_USER_STATUS.ACTIVE },
         },
       });
+      if (!user && !boundUserId && email && invitationToken) {
+        const invited = await manager.findOne(OrganizationUser, {
+          where: { organizationId: workspaceId, invitationToken, status: WORKSPACE_USER_STATUS.INVITED },
+          relations: ['user'],
+        });
+        const invitedUser = invited?.user;
+        if (
+          !invitedUser || invitedUser.email.toLowerCase() !== email ||
+          ![USER_STATUS.INVITED, USER_STATUS.VERIFIED, USER_STATUS.ACTIVE].includes(invitedUser.status as USER_STATUS) ||
+          (invited.invitationTokenExpiry && invited.invitationTokenExpiry <= new Date())
+        ) throw new UnauthorizedException();
+        if (invitedUser.status !== USER_STATUS.ACTIVE) {
+          await manager.update(User, invitedUser.id, { status: USER_STATUS.ACTIVE, invitationToken: null });
+          invitedUser.status = USER_STATUS.ACTIVE;
+          invitedUser.invitationToken = null;
+        }
+        await this.sessions.generateInviteSignupPayload(response, invitedUser, 'sso', manager);
+        return;
+      }
       if (!user && !boundUserId && email && workspace.enableSignUp) {
         if (identity.issuer !== getConfiguredOidcSettings()?.issuer) throw new UnauthorizedException();
         if (!isValidDomain(email, workspace.domain?.toLowerCase())) throw new UnauthorizedException();

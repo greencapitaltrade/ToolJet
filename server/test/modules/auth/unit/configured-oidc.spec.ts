@@ -53,6 +53,21 @@ describe('Configured CE OIDC', () => {
     expect(oidcReturnPath('/applications/\\outside.example', settings)).toBe('/');
   });
 
+  it('keeps a workspace invitation return only for a valid invitation path', () => {
+    const settings = getConfiguredOidcSettings(environment);
+    const invite = '11111111-1111-4111-8111-111111111111';
+    expect(oidcReturnPath(`/organization-invitations/${invite}?oid=${workspaceId}`, settings)).toBe(
+      `/organization-invitations/${invite}?oid=${workspaceId}`
+    );
+    expect(oidcReturnPath(`/organization-invitations/${invite}?oid=${workspaceId}&redirectTo=%2Fapplications%2Fdealer`, settings))
+      .toBe(`/organization-invitations/${invite}?oid=${workspaceId}&redirectTo=%2Fapplications%2Fdealer`);
+    expect(oidcReturnPath(`/organization-invitations/${invite}?oid=${workspaceId}&redirectTo=https%3A%2F%2Fevil.test`, settings))
+      .toBe('/');
+    expect(oidcReturnPath(`/tooljet/organization-invitations/${invite}?oid=${workspaceId}`,
+      { ...settings, subpath: '/tooljet' })).toBe(`/tooljet/organization-invitations/${invite}?oid=${workspaceId}`);
+    expect(oidcReturnPath(`/organization-invitations/${invite}?oid=other`, settings)).toBe('/');
+  });
+
   const prepareService = () => {
     const client = {
       authorizationUrl: jest.fn().mockReturnValue('https://accounts.example.test/authorize'),
@@ -252,16 +267,47 @@ describe('Configured CE OIDC', () => {
     const manager = {
       query: jest.fn().mockResolvedValueOnce(mappedUserId ? [{ user_id: mappedUserId }] : []),
       findOne: jest.fn().mockResolvedValue(user),
+      update: jest.fn(),
     };
     jest.spyOn(database, 'dbTransactionWrap').mockImplementation(async (operation) => operation(manager));
     const sessions = {
       findOrganization: jest.fn().mockResolvedValue(workspace),
       generateLoginResultPayload: jest.fn(),
+      generateInviteSignupPayload: jest.fn(),
     };
     const auth = { createNewSsoWorkspaceUser: jest.fn().mockResolvedValue(user) };
     const service = new ConfiguredOidcService(null, sessions as never, auth as never);
     return { workspace, user, manager, sessions, auth, service };
   };
+
+  it('starts only the existing invite acceptance flow for a verified matching invited user', async () => {
+    const { service, manager, sessions } = prepareAccount();
+    const token = '11111111-1111-4111-8111-111111111111';
+    const invitedUser = { id: 'invited-user', email: 'invite@example.test', status: 'invited', invitationToken: 'account-token' };
+    manager.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      user: invitedUser, invitationTokenExpiry: new Date(Date.now() + 60000),
+    });
+
+    await service.establishSession(null, workspaceId, { issuer, sub: 'new', claims: {} }, invitedUser.email, token);
+
+    expect(manager.update).toHaveBeenCalledWith(User, invitedUser.id, {
+      status: 'active', invitationToken: null,
+    });
+    expect(sessions.generateInviteSignupPayload).toHaveBeenCalledWith(null, invitedUser, 'sso', manager);
+    expect(sessions.generateLoginResultPayload).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invitation for another verified email', async () => {
+    const { service, manager, sessions } = prepareAccount();
+    manager.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      user: { id: 'invited-user', email: 'other@example.test', status: 'invited' },
+      invitationTokenExpiry: new Date(Date.now() + 60000),
+    });
+    await expect(service.establishSession(null, workspaceId, { issuer, sub: 'new', claims: {} },
+      'invite@example.test', '11111111-1111-4111-8111-111111111111')).rejects.toThrow(UnauthorizedException);
+    expect(manager.update).not.toHaveBeenCalled();
+    expect(sessions.generateInviteSignupPayload).not.toHaveBeenCalled();
+  });
 
   it('adds a verified new OIDC user only when workspace signup is enabled', async () => {
     const { service, user, manager, sessions, auth } = prepareAccount(undefined, true);

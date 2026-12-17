@@ -1,4 +1,5 @@
 import * as database from '@helpers/database.helper';
+import { getConfiguredOidcSettings } from '@modules/auth/oauth/configured-oidc.config';
 import {
   describeWorkspaceOidc,
   resolveWorkspaceOidc,
@@ -67,6 +68,21 @@ describe('Workspace Login managed OIDC settings', () => {
     expect(result).toMatchObject({ enabled: false, usingDeploymentDefault: true, canEdit: true });
     expect(result).not.toHaveProperty('clientSecret');
     expect(connection.query).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an invitation return only for the configured workspace and live token', async () => {
+    const token = '11111111-1111-4111-8111-111111111111';
+    const path = `/organization-invitations/${token}?oid=${managedWorkspace}`;
+    const registration = { ...getConfiguredOidcSettings(process.env)!, workspaceId: managedWorkspace, revision };
+    connection.query.mockResolvedValueOnce([{ found: true }]).mockResolvedValueOnce([{ found: false }]);
+    await expect(workspaceOidcReturnPath(path, registration)).resolves.toBe(path);
+    await expect(workspaceOidcReturnPath(path, registration)).resolves.toBe('/');
+    await expect(workspaceOidcReturnPath(`/organization-invitations/${token}?oid=${legacyWorkspace}`, registration))
+      .resolves.toBe('/');
+    const subpathRegistration = { ...registration, subpath: '/tooljet' };
+    connection.query.mockResolvedValueOnce([{ found: true }]);
+    await expect(workspaceOidcReturnPath(`/tooljet/organization-invitations/${token}?oid=${managedWorkspace}`,
+      subpathRegistration)).resolves.toBe(`/tooljet/organization-invitations/${token}?oid=${managedWorkspace}`);
   });
 
   it('restores the legacy configuration with a single write to that workspace', async () => {

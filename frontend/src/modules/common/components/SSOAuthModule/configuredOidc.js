@@ -10,7 +10,7 @@ export function startConfiguredOidc(redirectTo, workspaceId) {
   const root = getSubpath() ?? '';
   const url = new URL(`${root}/api/oauth/oidc/start`, window.public_config?.TOOLJET_HOST || window.location.origin);
   if (workspaceId) url.searchParams.set('workspaceId', workspaceId);
-  if (redirectTo?.startsWith('/applications/')) {
+  if (redirectTo?.startsWith('/applications/') || redirectTo?.startsWith('/organization-invitations/')) {
     url.searchParams.set('returnTo', `${root}${redirectTo}`);
   } else if (root && redirectTo?.startsWith(`${root}/applications/`)) {
     url.searchParams.set('returnTo', redirectTo);
