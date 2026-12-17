@@ -4,7 +4,7 @@ import { SSOResponse } from '@entities/sso_response.entity';
 
 export const CONFIGURED_OIDC_FLOW = 'configured_oidc';
 export const WORKSPACE_OIDC_FLOW = 'configured_oidc_workspace';
-export const CONFIGURED_OIDC_FLOW_LIFETIME_MS = 5 * 60 * 1000;
+export const CONFIGURED_OIDC_FLOW_LIFETIME_MS = 15 * 60 * 1000;
 
 type OidcFlow = {
   nonce: string;
