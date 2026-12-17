@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { AllExceptionsFilter } from '@modules/app/filters/all-exceptions-filter';
-import { ArgumentsHost, NotFoundException, UnauthorizedException } from '@nestjs/common';
-import { sanitizeOAuthRequest, sanitizeOAuthUrl } from '@otel/sanitize';
+import { ArgumentsHost, BadRequestException, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { sanitizeOAuthRequest, sanitizeOAuthUrl, sanitizeSentryError } from '@otel/sanitize';
 import { Logger, PinoLogger } from 'nestjs-pino';
 
 /** @group platform */
@@ -11,7 +11,7 @@ describe('AllExceptionsFilter logging', () => {
   const filter = new AllExceptionsFilter(logger);
   const transactionId = '123456789012345';
 
-  function report(exception: Error, url: string, headers: Record<string, string>) {
+  function report(exception: Error, url: string, headers: Record<string, string>, method = 'GET') {
     const response = {
       status: jest.fn().mockReturnThis(),
       json: jest.fn(),
@@ -19,7 +19,7 @@ describe('AllExceptionsFilter logging', () => {
     };
     const host = {
       switchToHttp: () => ({
-        getRequest: () => ({ method: 'GET', url, headers }),
+        getRequest: () => ({ method, url, headers }),
         getResponse: () => response,
       }),
     } as unknown as ArgumentsHost;
@@ -97,6 +97,46 @@ describe('AllExceptionsFilter logging', () => {
       transactionId,
       msg: expect.stringContaining('Application not found'),
     });
+  });
+
+  it.each([
+    ['PUT', '/api/public-app-sessions/example/otp'],
+    ['POST', '/tooljet/api/data-queries/example/run/'],
+  ])('keeps the original exception and malformed body out of logs and Sentry for %s %s', (method, route) => {
+    const samples = ['5550000123', '654321', 'test-referral-code', 'synthetic.jwt.content'];
+    const body = samples.join(' ');
+    const exception = Object.assign(new BadRequestException(`Malformed JSON: ${body}`), { body });
+    const headers = { authorization: samples[3], cookie: samples[3] };
+    const response = report(exception, route, headers, method);
+
+    expect(response.status).toHaveBeenCalledWith(400);
+    expect(lines).toHaveLength(1);
+    const log = JSON.parse(lines[0]);
+    delete log.time;
+    delete log.pid;
+    for (const sample of samples) expect(JSON.stringify(log)).not.toContain(sample);
+    expect(log).toMatchObject({ method, url: route, statusCode: 400, transactionId });
+
+    expect(
+      sanitizeSentryError({
+        type: undefined,
+        request: { url: `https://tooljet.example${route}?context=${samples[2]}`, data: body, headers },
+        exception: { values: [{ value: exception.message }] },
+      })
+    ).toBeNull();
+  });
+
+  it('preserves ordinary Sentry errors and removes submitted LLM key data', () => {
+    const ordinary = {
+      type: undefined,
+      request: { url: 'https://tooljet.example/api/apps', data: { format: 'json' } },
+    };
+    const llm = {
+      type: undefined,
+      request: { url: 'https://tooljet.example/api/ai/test-key', data: { key: 'fixture-provider-key' } },
+    };
+    expect(sanitizeSentryError(ordinary)).toEqual(ordinary);
+    expect(sanitizeSentryError(llm)).toEqual({ type: undefined, request: { url: llm.request.url } });
   });
 });
 

@@ -1,6 +1,6 @@
 import { TooljetDatabaseError } from '@modules/tooljet-db/types';
 import { ExceptionFilter, Catch, ArgumentsHost, HttpException, HttpStatus } from '@nestjs/common';
-import { isConfiguredOidcRequest, sanitizeOAuthUrl } from '@otel/sanitize';
+import { isSensitiveHttpRequest, sanitizeOAuthUrl } from '@otel/sanitize';
 import { SentryExceptionCaptured } from '@sentry/nestjs';
 import type { Request, Response } from 'express';
 import { Logger } from 'nestjs-pino';
@@ -29,7 +29,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const request = ctx.getRequest<Request>();
     const url = request.originalUrl || request.url;
     const sanitizedUrl = sanitizeOAuthUrl(url);
-    const sensitiveRequest = isConfiguredOidcRequest(url) || sanitizedUrl !== url;
+    const sensitiveRequest = isSensitiveHttpRequest(url) || sanitizedUrl !== url;
     const logContext = {
       method: request.method,
       url: sanitizedUrl,

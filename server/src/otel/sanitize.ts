@@ -1,3 +1,5 @@
+import type { ErrorEvent } from '@sentry/nestjs';
+
 const CREDENTIAL_KEYS =
   /^(?:password|current_password|new_password|token|access_token|refresh_token|subject_token|actor_token|id_token|client_secret|code|code_verifier|code_challenge|state|ticket|bootstrap|nonce|clientSecret|csrfToken|secret|api[_-]?(?:key|secret)|x-tooljet-llm-config|x-tooljet-attachment-token|authorization|cookie|tj_oauth_viewer|x-tooljet-delegation|x-tooljet-oauth-csrf)$/i;
 
@@ -22,11 +24,7 @@ export function sanitizeOAuthUrl(value: unknown): unknown {
   if (typeof value !== 'string' || !value) return value;
   try {
     const url = new URL(value, 'http://telemetry.invalid');
-    const oauthPath =
-      /\/(?:mcp-oauth|mcp\/consent)(?:\/|$)/.test(url.pathname) ||
-      isConfiguredOidcRequest(url.pathname) ||
-      isSavedQueryRun(url.pathname) ||
-      isPublicAppSessionRequest(url.pathname);
+    const oauthPath = /\/(?:mcp-oauth|mcp\/consent)(?:\/|$)/.test(url.pathname) || isSensitiveHttpRequest(url.pathname);
     const oauthReturn = /(?:mcp(?:%2f|\/)consent)/i.test(url.search);
     const secretQuery = [...url.searchParams.keys()].some((key) => CREDENTIAL_KEYS.test(key));
     if (!oauthPath && !oauthReturn && !secretQuery) return value;
@@ -38,10 +36,7 @@ export function sanitizeOAuthUrl(value: unknown): unknown {
 }
 
 export function isConfiguredOidcRequest(url: unknown): boolean {
-  return (
-    typeof url === 'string' &&
-    /\/api\/oauth\/oidc\/(?:start|callback)\/?$/i.test(url.split(/[?#]/, 1)[0])
-  );
+  return typeof url === 'string' && /\/api\/oauth\/oidc\/(?:start|callback)\/?$/i.test(url.split(/[?#]/, 1)[0]);
 }
 
 export function isPublicAppSessionRequest(url: unknown): boolean {
@@ -52,9 +47,19 @@ export function isSavedQueryRun(url: unknown): boolean {
   return typeof url === 'string' && /\/api\/data-queries\/[^/]+\/run\/?$/i.test(url.split(/[?#]/, 1)[0]);
 }
 
+export function isSensitiveHttpRequest(url: unknown): boolean {
+  return isConfiguredOidcRequest(url) || isPublicAppSessionRequest(url) || isSavedQueryRun(url);
+}
+
+export function sanitizeSentryError(event: ErrorEvent): ErrorEvent | null {
+  if (isSensitiveHttpRequest(event.request?.url)) return null;
+  if (event.request && isLlmKeyRequest(event.request.url)) delete event.request.data;
+  return event;
+}
+
 export function sanitizeOAuthRequest(request: any): any {
   const url = sanitizeOAuthUrl(request.url);
-  if (isConfiguredOidcRequest(request.url) || isSavedQueryRun(request.url) || isPublicAppSessionRequest(request.url)) {
+  if (isSensitiveHttpRequest(request.url)) {
     return { id: request.id, method: request.method, url };
   }
 

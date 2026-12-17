@@ -20,6 +20,13 @@ The bridge posts that single field to the configured upstream without actor head
 Set that field to the upstream organization ID independently of the Thor registration. The owning service validates the invitation
 as part of any operation that uses it.
 
+For apps served through an ingress, set `trustedProxyCidrs` in the app entry to the dedicated
+networks of immediate ingress peers. The ingress must overwrite `X-Forwarded-For` with the verified
+client address or append that address as its final value. Restrict access to the trusted peers and
+verify that distinct clients arrive with distinct final values before enabling the app. Direct
+connections use the socket address. A trusted proxy request with a missing or invalid address is
+rejected before contacting Thor. The limit is 12 starts per client and three per phone in five minutes.
+
 Send the six-digit `otp` as a string to `PUT` on the same route. The endpoint returns
 `{ "authenticated": true }` and issues a host-only, Secure, HttpOnly cookie. Phone verification
 leaves ToolJet workspace membership and roles unchanged. In Redis a challenge lasts five minutes
@@ -46,8 +53,11 @@ omitted from JSON objects.
 - `{{globals.server.publicAppSession.context.<field>}}`
 
 Use the saved `multipart/form-data` content type for document queries. The bridge accepts ToolJet's
-base64 file objects with an 8 MiB total document limit and a 512 KiB limit for other fields. Standard
-queries accept JSON bodies up to 512 KiB. The bridge sets outbound actor headers itself and disallows
+base64 file objects with a 10 MiB total decoded document limit and a 512 KiB limit for other fields.
+A 10 MiB file requires 13,981,016 bytes of base64 before the JSON envelope. Size the ToolJet ingress
+and JSON parser for the encoded request and the upstream route for the decoded multipart request
+including its framing. Standard queries accept JSON bodies up to 512 KiB. The bridge sets outbound
+actor headers itself and disallows
 redirects. It returns the upstream JSON status and body through ToolJet's query result shape. The
 app's saved query must use a server-only context reference for any field that needs to remain bound
 to the verified session. Upstream authorization and workflow checks apply to every call.

@@ -152,3 +152,5 @@ the right plugin, per-Environment credentials, and `{{ }}` templates before invo
 saved-query contract. The interceptor handles the configured viewer queries after the normal app guards.
 It reads the saved release directly and uses a server-held Thor session. It bypasses ordinary connector
 credentials, cookie forwarding, and response caching for those runs.
+OTP rate limits use socket addresses unless a configured ingress peer supplies the final forwarded client
+address. Keep the ingress peer allowlist scoped to workloads that overwrite or append the verified address.

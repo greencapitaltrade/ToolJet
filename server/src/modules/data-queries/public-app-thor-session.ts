@@ -10,7 +10,10 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes } from 'crypto';
+import { isIP } from 'net';
 import type { Request, Response } from 'express';
+import * as ipaddr from 'ipaddr.js';
+import * as proxyaddr from 'proxy-addr';
 import type { App } from '@entities/app.entity';
 import type { DataQuery } from '@entities/data_query.entity';
 import { APP_TYPES } from '@modules/apps/constants';
@@ -35,7 +38,7 @@ const timeoutMs = 10000;
 const challengeSeconds = 300;
 const sessionSeconds = 900;
 const cookieOptions = { secure: true, httpOnly: true, sameSite: 'lax', path: '/' } as const;
-const maxDocumentBytes = 8 * 1024 * 1024;
+const maxDocumentBytes = 10 * 1024 * 1024;
 const maxPacketBytes = 512 * 1024;
 const methods = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -49,9 +52,11 @@ interface BridgeConfig {
   heimdallrOrigin: string;
   upstreamOrigin: string;
   queryIds: string[];
+  trustProxy?: (address: string) => boolean;
   contextValidation?: { path: string; contextKey: string; field: string; expectedOrganizationId: string };
 }
 
+type BridgeConfigInput = Omit<BridgeConfig, 'trustProxy'> & { trustedProxyCidrs?: string[] };
 type JsonObject = Record<string, unknown>;
 type Context = Record<string, string>;
 export type PublicAppActor = { userId: string; phone: string; orgId: string; app: string };
@@ -68,6 +73,34 @@ function ownValue(object: JsonObject, key: string) {
 
 function digest(value: string) {
   return createHash('sha256').update(value).digest('hex');
+}
+
+function compileTrustedProxies(cidrs: string[] | undefined) {
+  if (cidrs === undefined) return undefined;
+  if (
+    !Array.isArray(cidrs) ||
+    cidrs.some((cidr) => {
+      const match = typeof cidr === 'string' && /^([^/%]+)\/([1-9]\d*)$/.exec(cidr);
+      return !match || !isIP(match[1]);
+    })
+  ) {
+    throw new Error('Expected ingress proxy CIDRs');
+  }
+  return proxyaddr.compile(cidrs);
+}
+
+function clientAddress(config: BridgeConfig, req: Request) {
+  const peer = req.socket.remoteAddress;
+  if (!peer || !isIP(peer)) throw new ServiceUnavailableException('Client address is unavailable');
+  if (!config.trustProxy?.(peer)) return ipaddr.process(peer).toString();
+
+  // A trusted ingress appends the observed peer or overwrites the header. Earlier hops are untrusted.
+  const forwarded = req.headers['x-forwarded-for'];
+  const client = typeof forwarded === 'string' && forwarded.slice(forwarded.lastIndexOf(',') + 1).trim();
+  if (!client || !isIP(client) || client.includes('%')) {
+    throw new ServiceUnavailableException('Client address is unavailable');
+  }
+  return ipaddr.process(client).toString();
 }
 
 function contextValue(value: unknown): Context {
@@ -226,9 +259,9 @@ export class PublicAppThorSessionService {
     const raw = config.get<string>('PUBLIC_APP_THOR_SESSIONS');
     if (raw) {
       try {
-        const configs: BridgeConfig[] = JSON.parse(raw);
+        const configs: BridgeConfigInput[] = JSON.parse(raw);
         if (!Array.isArray(configs)) throw new Error();
-        for (const entry of configs) {
+        for (const { trustedProxyCidrs, ...entry } of configs) {
           if (
             typeof entry?.appId !== 'string' ||
             !uuid.test(entry.appId) ||
@@ -258,10 +291,11 @@ export class PublicAppThorSessionService {
               throw new Error();
             publicSessionPath(validation.path, {});
           }
-          appConfigs.set(entry.appId, entry);
+          const appConfig = { ...entry, trustProxy: compileTrustedProxies(trustedProxyCidrs) };
+          appConfigs.set(entry.appId, appConfig);
           for (const id of entry.queryIds) {
             if (typeof id !== 'string' || !uuid.test(id) || queries.has(id)) throw new Error();
-            queries.set(id, entry);
+            queries.set(id, appConfig);
           }
         }
       } catch {
@@ -464,7 +498,7 @@ export class PublicAppThorSessionService {
       throw new BadRequestException('Enter a 10-digit phone number');
     }
     const context = contextValue(body.context);
-    await this.rate(config, `start:ip:${req.ip}`, 12, challengeSeconds);
+    await this.rate(config, `start:ip:${clientAddress(config, req)}`, 12, challengeSeconds);
     await this.rate(config, `start:phone:${body.phone}`, 3, challengeSeconds);
     await this.validateContext(config, context);
     const challenge = {

@@ -24,12 +24,13 @@ const app = {
 const context = { onboarding: 'opaque-invitation' };
 const actor = { userId: '41', phone: '9876543210', orgId: '123', app: 'sample' };
 
-function request(cookie: string = '', requestOrigin: string = origin): Request {
-  return { headers: { origin: requestOrigin, cookie }, ip: '192.0.2.1' } as Request;
+function request(cookie = '', requestOrigin = origin, remoteAddress = '192.0.2.1'): Request {
+  return { headers: { origin: requestOrigin, cookie }, socket: { remoteAddress } } as Request;
 }
 
 describe('Public app Thor sessions', () => {
   const records = new Map<string, string>();
+  const rates = new Map<string, number>();
   const redis = {
     set: jest.fn(async (key, value) => {
       records.set(key, value);
@@ -37,7 +38,11 @@ describe('Public app Thor sessions', () => {
     }),
     get: jest.fn(async (key) => records.get(key)),
     del: jest.fn(async (key) => Number(records.delete(key))),
-    eval: jest.fn(async () => 1),
+    eval: jest.fn(async (_script: string, _count: number, key: string) => {
+      const count = (rates.get(key) ?? 0) + 1;
+      rates.set(key, count);
+      return count;
+    }),
   };
   const apps = { findOneById: jest.fn() };
   const organizations = { getSingleOrganizationWithId: jest.fn() };
@@ -54,12 +59,10 @@ describe('Public app Thor sessions', () => {
       },
     });
 
-  function service(contextValidation?: {
-    path: string;
-    contextKey: string;
-    field: string;
-    expectedOrganizationId: string;
-  }) {
+  function service(
+    contextValidation?: { path: string; contextKey: string; field: string; expectedOrganizationId: string },
+    trustedProxyCidrs?: string[]
+  ) {
     return new PublicAppThorSessionService(
       new ConfigService({
         PUBLIC_APP_THOR_SESSIONS: JSON.stringify([
@@ -74,6 +77,7 @@ describe('Public app Thor sessions', () => {
             upstreamOrigin: 'https://api.example.org',
             queryIds: [queryId],
             contextValidation,
+            trustedProxyCidrs,
           },
         ]),
       }),
@@ -87,6 +91,7 @@ describe('Public app Thor sessions', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     records.clear();
+    rates.clear();
     fetchSpy.mockReset();
     apps.findOneById.mockResolvedValue(app);
     versions.findOneBy.mockResolvedValue({ isPublic: true });
@@ -109,6 +114,56 @@ describe('Public app Thor sessions', () => {
     const result = bridge.verify(appId, request(browserCookie(0)), res as never, { otp: '123456' });
     return { bridge, result };
   }
+
+  it('gives each client behind an authorized ingress its own quota and ignores spoofed earlier hops', async () => {
+    const bridge = service(undefined, ['192.0.2.1/32']);
+    const ingress = request('', origin, '::ffff:192.0.2.1');
+    fetchSpy.mockImplementation(async () => ResponseJson({ id: 41 }));
+
+    for (let attempt = 0; attempt < 12; attempt++) {
+      ingress.headers['x-forwarded-for'] = `203.0.113.${attempt + 1}, 198.51.100.4`;
+      await bridge.start(appId, ingress, res as never, { phone: String(5550000100 + attempt), context });
+    }
+    ingress.headers['x-forwarded-for'] = '203.0.113.200, 198.51.100.4';
+    await expect(bridge.start(appId, ingress, res as never, { phone: '5550000150', context })).rejects.toMatchObject({
+      status: 429,
+    });
+
+    ingress.headers['x-forwarded-for'] = '203.0.113.200, 198.51.100.5';
+    await expect(bridge.start(appId, ingress, res as never, { phone: '5550000150', context })).resolves.toEqual({
+      authenticated: false,
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(13);
+  });
+
+  it('ignores forwarded addresses from a direct caller and denies missing or invalid addresses from trusted peers', async () => {
+    const bridge = service(undefined, ['192.0.2.2/32']);
+    const direct = request();
+    fetchSpy.mockImplementation(async () => ResponseJson({ id: 41 }));
+
+    direct.headers['x-forwarded-for'] = '198.51.100.4';
+    await bridge.start(appId, direct, res as never, { phone: actor.phone, context });
+    direct.headers['x-forwarded-for'] = '198.51.100.5';
+    await bridge.start(appId, direct, res as never, { phone: actor.phone, context });
+    expect(redis.eval.mock.calls[0][2]).toBe(redis.eval.mock.calls[2][2]);
+
+    const ingress = request('', origin, '192.0.2.2');
+    await expect(bridge.start(appId, ingress, res as never, { phone: actor.phone, context })).rejects.toMatchObject({
+      status: 503,
+    });
+    ingress.headers['x-forwarded-for'] = '198.51.100.4, invalid';
+    await expect(bridge.start(appId, ingress, res as never, { phone: actor.phone, context })).rejects.toMatchObject({
+      status: 503,
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['0.0.0.0/0', '::/0', 'loopback', '192.0.2.1/33', '192.0.2.1/not-a-prefix'])(
+    'refuses to start with an invalid or unrestricted proxy network %s',
+    (cidr) => {
+      expect(() => service(undefined, [cidr])).toThrow('Invalid PUBLIC_APP_THOR_SESSIONS configuration');
+    }
+  );
 
   it('provides an opaque host-only cookie after verification and authorizes only the pinned context', async () => {
     const { bridge, result } = await verified();
@@ -295,12 +350,22 @@ describe('protected saved REST templates', () => {
 });
 
 describe('public session privacy and document payloads', () => {
-  it('preserves structured multipart fields and enforces the file cap', async () => {
+  it('preserves structured multipart fields and enforces the 10 MiB decoded total', async () => {
     const file = { name: 'evidence.txt', type: 'text/plain', base64Data: 'ZG9jdW1lbnQ=' };
     const form = publicSessionMultipart({ file, data: { token: 'bound' } });
     expect(form.get('data')).toBe('{"token":"bound"}');
     expect(await (form.get('file') as File).text()).toBe('document');
-    expect(() => publicSessionMultipart({ file: { ...file, base64Data: 'A'.repeat(12 * 1024 * 1024) } })).toThrow();
+
+    const limit = 10 * 1024 * 1024;
+    const limitFile = { ...file, base64Data: Buffer.alloc(limit).toString('base64') };
+    const multipart = publicSessionMultipart({ file: limitFile, data: { token: 'bound' } });
+    const received = await new global.Response(multipart).formData();
+    expect(received.get('file')).toMatchObject({ name: file.name, type: file.type, size: limit });
+    expect(received.get('data')).toBe('{"token":"bound"}');
+    expect(() => publicSessionMultipart({ file: limitFile, extra: file })).toThrow('Saved REST file is too large');
+    expect(() =>
+      publicSessionMultipart({ file: { ...file, base64Data: Buffer.alloc(limit + 1).toString('base64') } })
+    ).toThrow();
   });
 
   it('omits OTP, invitation, and cookie data from the request trace', () => {
